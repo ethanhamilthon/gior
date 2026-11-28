@@ -1,6 +1,8 @@
 
 # Tuse - A Coding AI Agent Kernel
 
+![Tuse terminal interface showing a coding conversation and Lua tool calls](docs/screenshot.png)
+
 Tuse is like Pi or DeepSeek Harness. Think of it as a core you can build your ideal coding harness on top of. But unlike Pi/DSH, Tuse is written in Rust (super fast and lightweight), and configs are written in high-level Lua (you don't have to maintain a whole codebase, and you can work on your configs yourself, without an agent).
 
 Tuse is minimal, fast, but super extensible. Tuse will become your everyday coding agent: it doesn't chew through many tokens, you'll understand how your agent works, and you can easily add any custom feature in 10 lines of code.
