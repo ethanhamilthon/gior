@@ -1,6 +1,6 @@
 # Examples
 
-Copyable Lua snippets for the global config: project instructions, reusable prompts, custom commands, and themes. Combine their fields in one returned table, or split reusable pieces into sibling Lua modules with `require`.
+Copyable Lua snippets for the global config: project instructions, custom commands, and themes. Combine their fields in one returned table, or split reusable pieces into sibling Lua modules with `require`.
 
 ## Project instructions
 
@@ -13,16 +13,15 @@ local ok, rules = pcall(t.fs.read, "AGENTS.md")
 return {
   systems = { project = ok and rules or "" },
   work = {
-    prompts = {
-      review = "Review the diff for bugs, edge cases, and missing tests.",
-      test = "Run the relevant tests and report any failures.",
-    },
     functions = {
       status = function()
         return t.sh("git status --short").out
       end,
     },
     commands = {
+      review = function()
+        t.session.set { input = "Review the diff for bugs, edge cases, and missing tests." }
+      end,
       diff = function()
         t.ui.show("diff", "```diff\n" .. t.sh("git diff").out .. "\n```")
       end,
@@ -35,7 +34,7 @@ return {
 }
 ```
 
-Select `#work:review` or `#work:test` in the prompt picker. Run `/work:diff` to show the diff or `/work:rename` to set a title. The agent can call `work.status()` in its Lua VM.
+Run `/work:review` to fill the draft without sending it. Run `/work:diff` to show the diff or `/work:rename` to set a title. The agent can call `work.status()` in its Lua VM.
 
 ## Theme
 

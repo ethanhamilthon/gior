@@ -54,7 +54,6 @@ return {
   systems = { rules = "This is a Rust workspace. Run `cargo test` before finishing." },
   ui = { input = "boxed", picker = "bottom", theme = { accent = "#FFB86C" } },
   work = {
-    prompts = { review = "Review the current diff for bugs and missing tests." },
     functions = {
       status = function()
         return t.sh("git status --short").out
@@ -68,6 +67,9 @@ return {
       end,
     },
     commands = {
+      review = function()
+        t.session.set { input = "Review the current diff for bugs and missing tests." }
+      end,
       diff = function()
         t.ui.show("diff", "```diff\n" .. t.sh("git diff --stat; git diff | head -200").out .. "\n```")
       end,
@@ -78,7 +80,7 @@ return {
 
 Edit your config and run `/reload` (or ask Tuse to edit it and call `reload()`) to apply changes live.
 
-## System prompt and reusable prompts
+## System prompt and reusable instructions
 
 `systems` supports two forms:
 
@@ -102,7 +104,7 @@ return {
 
 Named entries append in sorted key order after Tuse's built-in prompt. Setting the reserved `lua` key inside a named `systems` table replaces only the built-in section while keeping all other named sections.
 
-For on-demand instructions, select `#work:review` in the composer. Prompts are literal strings and take no arguments.
+For on-demand instructions, use a command such as `/work:review` to fill the draft. Press Enter to send it.
 
 ## Functions, hooks, commands, and management
 
@@ -136,8 +138,8 @@ See [Examples](https://ethanhamilthon.github.io/tuse/examples.html) for copyable
 - Keep your global `~/.config/tuse/init.lua` thin; explicitly load only trusted project files.
 - Install only plugins you trust and need—every extra plugin adds surface area.
 - Split reusable pieces into sibling `.lua` modules with `require(...)`.
-- Group related prompts under one namespace, such as `#work:review` and `#work:test`.
-- Review your prompts, custom functions, and plugins carefully: they shape model output directly.
+- Group related commands under one namespace, such as `/work:review` and `/work:test`.
+- Review your system prompt, custom functions, and plugins carefully: they shape model output directly.
 
 ## Alpha status, security, and updates
 

@@ -15,7 +15,7 @@ The script picks the archive for your OS and CPU, verifies its SHA-256 against t
 | Variable | Meaning |
 | --- | --- |
 | `TUSE_BIN_DIR` | Install directory (default `~/.local/bin`). |
-| `TUSE_VERSION` | Version to install, such as `0.15.0` or `v0.15.0` (default: latest). |
+| `TUSE_VERSION` | Version to install, such as `0.15.1` or `v0.15.1` (default: latest). |
 | `TUSE_RELEASE_URL` | Base download URL. Wins over `TUSE_VERSION`. |
 
 To build from source you need the Rust toolchain from `rust-toolchain.toml`. Run `cargo install --locked --git https://github.com/ethanhamilthon/tuse tuse`, or `make install` in a checkout (`BIN_DIR` defaults to `~/.local/bin`). To build this documentation site locally, install mdBook (Pages CI uses v0.5.4) and run `make site`; the HTML is written to `target/book`.
@@ -76,22 +76,20 @@ How many lines of code, output, diffs, and reasoning appear is set by `ui.lines`
 ## Typing a message
 
 - `Enter` accepts a highlighted picker item, runs a standalone `/command`, or sends the message. `Shift+Enter`, `Alt+Enter`, or `Ctrl+J` inserts a newline.
-- `#` groups literal prompts by namespace. Pick `#work:review` to attach that prompt. There are no prompt arguments.
 - `@` opens a file picker for the session folder. It matches any part of the file or folder name, ignoring case. Prefix matches come first, then other matches. Each group is newest first by modification time (creation time if unavailable). With no query, the newest entries come first, and older entries are dropped first in large folders. `@dir/q` browses `dir/`, and `@/` or `@~/` go outside the project. `Tab` completes a folder or attaches a file. `Enter` attaches the highlighted file or folder.
 - `Ctrl+V`/`Cmd+V` pastes an image from the clipboard as `[Image #N]` (saved under `$TUSE_HOME/<id>/images/`, default `~/.tuse/<id>/images/`), or pastes text otherwise.
 
-Picked prompts, files, and images are atoms: arrows and Backspace treat each one as a single unit. Typing `#work:review` or `@path` by hand is plain text. The model receives the attachments in a hidden block after your text:
+Picked files and images are tokens: arrows and Backspace treat each one as a single unit. Typing `@path` without selecting an attachment is plain text. The model receives the attachments in a hidden block after your text:
 
 ```text
-fix this #work:review @notes.txt [Image #1]
+fix this @notes.txt [Image #1]
 
-<prompt name="work:review">Check the change for bugs.</prompt>
 <image id="1" path="/home/me/.tuse/ID/images/image-1.png"/>
 <file path="notes.txt">hello world
 </file>
 ```
 
-Text files send their first 1,024 bytes (`truncated="true" size="…"` when longer), and binary files only their size. Folders send a sorted listing of up to 1,024 bytes. Images are attached as base64 data. Missing references are skipped.
+Text files send their first 1,024 bytes (`truncated="true" size="…"` when longer), and binary files only their size. Folders send a sorted listing of up to 1,024 bytes. Images are attached as base64 data. Missing references are skipped. In Kitty and Ghostty (without a multiplexer), small previews appear above the input for attached images and below completed Lua calls that read images. Other terminals retain text labels.
 
 ## While the agent works
 
@@ -99,7 +97,7 @@ Text files send their first 1,024 bytes (`truncated="true" size="…"` when long
 - **Steering** hands a running `lua` call off to a background task in `/tasks`, so the agent can read your message right away ([Lua](lua.md#background-tasks)).
 - **Esc** closes the open picker, wizard step, question, or panel first. Cancelling a provider wizard clears any typed secret and saves nothing. Otherwise Esc stops everything: the turn, the running `lua` call, background tasks, hooks, custom commands, and open `ui.pick`/`ui.ask` prompts. `/stop` does the same.
 - **Scrolling.** The chat follows new output only while you are at the bottom. Scrolled up, the view stays where it is until you scroll back down.
-- **Quit** with `/quit`, or `Ctrl+C`/`Ctrl+D` on an empty input.
+- **Quit** with `/quit`.
 
 ## Keys
 
@@ -108,21 +106,28 @@ Text files send their first 1,024 bytes (`truncated="true" size="…"` when long
 | `PageUp` / `PageDown` | Page any open picker (clamping at the ends without scrolling chat), or scroll the chat. `Shift+` scrolls the open panel. |
 | `Up` / `Down` | Move through wrapped lines, picker items, or (with empty input) scroll a panel. |
 | `Ctrl+P` / `Ctrl+N` | Move in a picker. |
-| `Home` / `End`, `Ctrl+E` | Start / end of line. |
+| `Home` / `End` | Start / end of line. |
 | `Ctrl` or `Alt` + `Left`/`Right`, `Alt+B`/`Alt+F` | Move by word. |
 | `Shift` + arrows / `Home` / `End` | Extend the draft selection. |
 | `Ctrl+A` / `Cmd+A` | Select the entire draft, not the chat (disabled on masked secret fields). |
-| `Ctrl+C` / `Cmd+C` | Copy the selection, else clear the input, else quit (never copies masked secrets). |
+| `Ctrl+C` / `Cmd+C` | Copy the selection, or do nothing if nothing is selected (never copies masked secrets). |
 | `Ctrl+X` / `Cmd+X` | Cut (disabled on masked secret fields). In `/tasks`, stop the selected task. |
-| `Ctrl+W`, `Alt+Backspace`, `Ctrl+Backspace` | Delete the previous word. |
-| `Ctrl+U` / `Ctrl+K` | Delete to start / end of line. |
+| `Alt+Backspace` | Delete the previous word. |
 | `Esc` | Close or cancel the active overlay, or stop everything (see above). |
 
 Shortcuts with `Ctrl`, `Alt`, or `Cmd` also work on a Russian keyboard layout. With the mouse, the wheel scrolls whatever is under the pointer, and dragging selects text within one target at a time: the draft, a user or agent message, a `ui.show()` block (pinned or not), a `ui.pick` or `ui.ask` result, or the open text panel. Reasoning, Lua tool blocks, events, masked secret fields, and built-in pickers are not selectable. Copying with `Ctrl+C` or `Cmd+C` leaves out visual wraps and layout padding but preserves intentional line breaks. Clicking a URL or an existing file path in agent messages, `ui.show()` blocks, `/config`, `/session`, or `/history` opens it, using the optional `open(target, kind)` callback or the OS opener.
 
+To clear the draft, press `Ctrl+A` (or `Cmd+A` if your terminal forwards it), then `Backspace`. Terminals can intercept shortcuts before Tuse receives them. In Ghostty on macOS, `Cmd+A` defaults to selecting terminal output. If you want it sent to Tuse instead, add this Ghostty binding and reload the terminal config:
+
+```ini
+keybind = super+a=csi:97;9u
+```
+
+This changes `Cmd+A` throughout Ghostty; `Ctrl+A` works without changing the terminal config.
+
 ## Slash commands
 
-Type `/` anywhere in a draft to open the command picker (tokens with a second `/`, like `/usr/bin`, do not open it). The flat `/` and grouped `#` pickers match qualified name prefixes ignoring case. Pickers show aligned columns; `/history`, `/resume`, `/fork`, `/models`, and `/tasks` search the whole row.
+Type `/` anywhere in a draft to open the command picker (tokens with a second `/`, like `/usr/bin`, do not open it). The `/` picker matches qualified name prefixes ignoring case. Pickers show aligned columns; `/history`, `/resume`, `/fork`, `/models`, and `/tasks` search the whole row.
 
 - With the command picker open, `Enter` (or `Tab`) accepts the highlighted command immediately—executing built-in or zero-arg commands (removing only the command token and preserving surrounding draft text) or showing subcommands for `/providers` and `/plugins`.
 - Typing a space after a zero-argument command (such as `/new `) disengages the picker; pressing ordinary `Enter` on `"/new "` or `"/new foo"` shows `/new takes no words`, preserves the draft, and neither runs `/new` nor sends to the model.
@@ -132,7 +137,7 @@ Type `/` anywhere in a draft to open the command picker (tokens with a second `/
 Built-in commands:
 
 - `/new` starts a fresh session in the current folder (preserving launch exclusion flags).
-- `/resume` picks another started session from this folder, newest first.
+- `/resume` picks another session with messages or a saved draft from this folder, newest first.
 - `/fork` picks one of the user and agent messages of this session and opens a new session in the same folder with the history up to it, titled `[fork] ` plus the old title. Forking at an agent message keeps it; forking at a user message leaves it out and puts its text in the input. The original session stays in `/resume`.
 - `/models` picks a discovered model (annotated with any matching `config.models` metadata), then an effort from that model's resolved `efforts` (`low`, `medium`, `high`, `xhigh`, `max`, or skips effort selection when `efforts = {}`). The choice applies to this session and becomes the default for new ones.
 - `/providers` manages saved API profiles (`list`, `connect`, `update`, `disconnect`). `list` is read-only; `connect` collects API type, base URL, masked non-recording API key, then name; `update` selects a saved profile and edits through a staged form; `disconnect` removes a profile.

@@ -15,7 +15,7 @@ tuse json [-r|--resume ID] [--no-global] [--no-plugins]
 
 ```text
 > {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":2}}
-< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"tuse":"0.15.0","session":{"mode":"json","cwd":"/work","home":"/home/me/.tuse","id":"…","started":false,"model":"openai/gpt-5","provider":"openai","effort":"medium","busy":false,"context":0,"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"requests":0,"llm_requests":0,"steps":0,"turns":0,"calls":0},"capabilities":{"methods":["initialize","…"]}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"tuse":"0.15.1","session":{"mode":"json","cwd":"/work","home":"/home/me/.tuse","id":"…","started":false,"model":"openai/gpt-5","provider":"openai","effort":"medium","busy":false,"context":0,"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"requests":0,"llm_requests":0,"steps":0,"turns":0,"calls":0},"capabilities":{"methods":["initialize","…"]}}}
 > {"jsonrpc":"2.0","id":2,"method":"turn.submit","params":{"text":"fix the test"}}
 < {"jsonrpc":"2.0","id":2,"result":{"input_id":1,"queued":false}}
 < {"jsonrpc":"2.0","method":"event","params":{"type":"text","text":"Let me"}}
@@ -30,7 +30,7 @@ tuse json [-r|--resume ID] [--no-global] [--no-plugins]
 | `-32600` | Not a valid request: `jsonrpc` isn't `"2.0"`, `method` isn't a string, or `params` isn't an object. |
 | `-32601` | Unknown or retired method. |
 | `-32602` | Bad params, such as a wrong type on required or optional fields, unknown keys on management methods, or an unsupported `protocolVersion`. |
-| `-32000` | The session refused: a missing file or prompt, invalid image data URL, empty input, disallowed effort, failed provider probe, duplicate/missing provider or plugin, an unknown task or command, an invalid config, a locked session, or a stale UI id. |
+| `-32000` | The session refused: a missing file, invalid image data URL, empty input, disallowed effort, failed provider probe, duplicate/missing provider or plugin, an unknown task or command, an invalid config, a locked session, or a stale UI id. |
 | `-32002` | Called before `initialize`. |
 
 ## Handshake
@@ -39,7 +39,7 @@ Send `initialize` first. Only `shutdown` is accepted before it. `protocolVersion
 
 ## Methods
 
-All Tuse domain fields use `snake_case`. `SessionState` is `{mode, config_path?, cwd, home, id, started, created, title?, model?, provider?, effort, busy, turn?: {elapsed_ms, status}, context, context_window?, usage: {input, output, cache_read, cache_write, cost?, llm_cost?}, model_info?: {name, display?, window?, efforts, available, prices?}, requests, llm_requests, steps, turns, calls}` (lightweight—never includes `history`).
+All Tuse domain fields use `snake_case`. `SessionState` is `{mode, config_path?, cwd, home, id, started, input, created, title?, model?, provider?, effort, busy, turn?: {elapsed_ms, status}, context, context_window?, usage: {input, output, cache_read, cache_write, cost?, llm_cost?}, model_info?: {name, display?, window?, efforts, available, prices?}, requests, llm_requests, steps, turns, calls}` (lightweight—never includes `history`).
 
 ### Lifecycle
 
@@ -48,8 +48,7 @@ All Tuse domain fields use `snake_case`. `SessionState` is `{mode, config_path?,
 
 ### Turns
 
-- `turn.submit` `{text, prompts?, images?, files?}` → `{input_id, queued}`.
-  - `prompts` is a list of qualified literal prompt names such as `work:review`. An unknown name returns `-32000`.
+- `turn.submit` `{text, images?, files?}` → `{input_id, queued}`.
   - `images` are valid `data:image/<mime>,<data>` URLs or file paths (`~/` expands). Invalid `data:` URLs fail with `-32000`.
   - `files` are files or folders (`~/` expands), attached like `@` in the TUI ([Usage](usage.md#typing-a-message)).
   - Unknown or missing references fail with `-32000`, and so does empty input.
@@ -98,7 +97,7 @@ Plugin mutations update files under `$TUSE_HOME/plugins/` and `plugins.list` / `
 
 ### Config
 
-- `config.get` → resolved `ui`, `open` (boolean), model metadata keyed by `provider/model`, `systems`, qualified literal `prompts`, qualified `functions`, `hook` listeners, qualified `commands`, active `plugins`, and `path`. Secrets and Lua function bodies are never exposed.
+- `config.get` → resolved `ui`, `open` (boolean), model metadata keyed by `provider/model`, `systems`, qualified `functions`, `hook` listeners, qualified `commands`, active `plugins`, and `path`. Secrets and Lua function bodies are never exposed.
 - `config.reload` `{}` → `null`, or `-32000` with the reason. Reloads the entire configuration. Named parameters return `-32602`. On failure the old configuration stays.
 
 ### Tasks and commands

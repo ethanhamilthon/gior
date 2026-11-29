@@ -117,12 +117,14 @@ impl CopyRow {
 pub struct MessageRow {
     pub line: Line,
     pub copy: Option<CopyRow>,
+    pub tiles: Vec<crate::frame::images::Tile>,
 }
 
 impl Default for MessageRow {
     fn default() -> Self {
         Self {
             line: vec![],
+            tiles: vec![],
             copy: Some(CopyRow::Text(CopySpan::default())),
         }
     }
@@ -130,7 +132,11 @@ impl Default for MessageRow {
 
 impl MessageRow {
     pub fn decoration(line: Line) -> Self {
-        Self { line, copy: None }
+        Self {
+            line,
+            copy: None,
+            tiles: vec![],
+        }
     }
 }
 
@@ -166,6 +172,7 @@ pub fn wrap_message(
         text.extend(visible.iter().map(|&(c, _)| c));
         out.push(MessageRow {
             line: join(prefix, visible),
+            tiles: vec![],
             copy: Some(CopyRow::Text(CopySpan {
                 col,
                 text,

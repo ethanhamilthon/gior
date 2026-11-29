@@ -717,7 +717,7 @@ fn set_session(lua: &Lua, table: Table) -> mlua::Result<()> {
                     .collect::<mlua::Result<_>>()?;
                 update.history = Some(list);
             }
-            "title" | "model" | "effort" => {
+            "title" | "model" | "effort" | "input" => {
                 let Value::String(value) = value else {
                     return Err(mlua::Error::runtime(format!(
                         "session.set `{key}` must be a string"
@@ -727,6 +727,7 @@ fn set_session(lua: &Lua, table: Table) -> mlua::Result<()> {
                 match &*key {
                     "title" => update.title = value,
                     "model" => update.model = value,
+                    "input" => update.input = value,
                     _ => update.effort = value,
                 }
             }

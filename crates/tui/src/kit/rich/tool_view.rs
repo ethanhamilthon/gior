@@ -287,6 +287,7 @@ mod tests {
             output: Some("ok".into()),
             code: Some(0),
             diffs,
+            images: vec![],
         });
         c.push(Entry::Notice("after".into()));
         assert_eq!(c.window(60, &p_zero, 0, 10).0.len(), 3);

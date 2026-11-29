@@ -8,10 +8,9 @@ use support::{call, event, spawn, until};
 use tuse_core::{Mode, Options, Session, Start};
 
 #[test]
-fn rpc_ui_commands_prompts_model_and_session_switching() {
+fn rpc_ui_commands_model_and_session_switching() {
     let addr = common::provider(vec![Reply::Text("rpc reply 1")]);
     let extra = r#"
-  prompts = { review = "Check edge cases." },
   commands = {
     deploy = function() end,
     rewrite = function()
@@ -179,7 +178,7 @@ fn rpc_ui_commands_prompts_model_and_session_switching() {
             "turn.submit",
             json!({"text": "hi", "prompts": ["missing"]})
         )["error"]["code"],
-        -32000
+        -32602
     );
     assert!(
         call(
@@ -201,25 +200,16 @@ fn rpc_ui_commands_prompts_model_and_session_switching() {
         )["error"]["code"],
         -32000
     );
-    assert!(
-        call(
-            &tx,
-            &out,
-            12,
-            "turn.submit",
-            json!({"text": "check", "prompts": ["test:review"]})
-        )["error"]
-            .is_null()
-    );
+    assert!(call(&tx, &out, 12, "turn.submit", json!({"text": "check"}))["error"].is_null());
     event(&out, "turn_end");
     let history = call(&tx, &out, 13, "session.history", json!({}))["result"].clone();
-    assert!(history.as_array().unwrap().iter().any(|t| {
-        t["role"] == "user"
-            && t["context"]
-                .as_str()
-                .unwrap()
-                .contains("<prompt name=\"test:review\">Check edge cases.</prompt>")
-    }));
+    assert!(
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| { t["role"] == "user" && t["text"] == "check" })
+    );
 
     let usage = call(&tx, &out, 130, "session.state", json!({}))["result"]["usage"].clone();
     assert!(

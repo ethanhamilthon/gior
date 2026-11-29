@@ -15,6 +15,7 @@ pub enum Entry {
         output: Option<String>,
         code: Option<i32>,
         diffs: Vec<FileDiff>,
+        images: Vec<std::sync::Arc<str>>,
     },
     Notice(String),
     Error(String),

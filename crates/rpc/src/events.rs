@@ -38,6 +38,7 @@ pub fn to_json(e: &Event) -> Option<Value> {
             output,
             code,
             diffs,
+            ..
         } => json!({"type": "tool_end", "id": id, "output": output, "code": code, "diffs": diffs}),
         Event::Status(t) => json!({"type": "status", "text": t}),
         Event::Notice(t) => json!({"type": "notice", "text": t}),
@@ -61,7 +62,7 @@ pub fn to_json(e: &Event) -> Option<Value> {
         Event::Usage => json!({"type": "usage"}),
         Event::Models => json!({"type": "models"}),
         Event::HistoryReplaced => json!({"type": "history_replaced"}),
-        Event::Switch(_) => return None,
+        Event::Switch(_) | Event::InputChanged => return None,
         Event::Reloaded => json!({"type": "reloaded"}),
         Event::UiMarkdown {
             name,

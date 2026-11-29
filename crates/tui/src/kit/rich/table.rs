@@ -158,6 +158,7 @@ impl Table {
                 }
                 out.push(MessageRow {
                     line,
+                    tiles: vec![],
                     copy: Some(CopyRow::Table {
                         record: r,
                         cells: copy_cells,

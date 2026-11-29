@@ -82,6 +82,7 @@ pub enum Event {
         output: String,
         code: Option<i32>,
         diffs: Vec<crate::convo::record::FileDiff>,
+        images: Vec<std::sync::Arc<str>>,
     },
     Status(String),
     Notice(String),
@@ -99,6 +100,7 @@ pub enum Event {
     Models,
     Reloaded,
     HistoryReplaced,
+    InputChanged,
     Switch(Switch),
     UiMarkdown {
         name: String,

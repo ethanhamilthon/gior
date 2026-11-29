@@ -8,7 +8,6 @@ pub struct Atom {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AtomKind {
-    Prompt(String),
     File(PathBuf),
     Image { id: usize, path: PathBuf },
 }
@@ -38,15 +37,6 @@ impl Editor {
         self.buf
             .iter()
             .filter_map(|c| self.atom(*c).map(|a| &a.kind))
-    }
-
-    pub(super) fn prompts(&self) -> Vec<String> {
-        self.active()
-            .filter_map(|k| match k {
-                AtomKind::Prompt(n) => Some(n.clone()),
-                _ => None,
-            })
-            .collect()
     }
 
     pub(super) fn files(&self) -> Vec<PathBuf> {
@@ -113,20 +103,5 @@ mod tests {
         e.backspace();
         assert_eq!(e.images(), [(1, PathBuf::from("/x.png"))]);
         assert_eq!(e.token().1, "");
-    }
-
-    #[test]
-    fn atoms_are_listed_in_order_and_typed_tokens_are_not_atoms() {
-        let mut e = Editor::default();
-        e.insert("#typed @typed ");
-        e.insert_atom("@b.txt", AtomKind::File("b.txt".into()));
-        e.insert_atom("#p", AtomKind::Prompt("p".into()));
-        e.insert_atom("#q", AtomKind::Prompt("q".into()));
-        e.backspace();
-        assert_eq!(e.prompts(), ["p"]);
-        e.insert(" ap");
-        assert_eq!(e.text(), "#typed @typed @b.txt#p ap");
-        assert_eq!(e.files(), [PathBuf::from("b.txt")]);
-        assert!(e.images().is_empty());
     }
 }

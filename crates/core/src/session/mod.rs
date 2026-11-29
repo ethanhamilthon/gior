@@ -168,23 +168,6 @@ impl Session {
         self.dir.lock().unwrap().is_some()
     }
 
-    pub fn resolve_prompts(
-        &self,
-        names: &[String],
-        strict: bool,
-    ) -> Result<Vec<(String, Option<String>, String)>, String> {
-        let config = self.config();
-        let mut out = vec![];
-        for name in names {
-            match config.prompts.get(name) {
-                Some(p) => out.push((name.clone(), None, p.clone())),
-                None if strict => return Err(format!("unknown prompt `{name}`")),
-                None => {}
-            }
-        }
-        Ok(out)
-    }
-
     pub(crate) fn record_task(
         &self,
         t: &TaskInfo,

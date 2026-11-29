@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 
 static DB: OnceLock<Mutex<Vec<(std::path::PathBuf, Connection)>>> = OnceLock::new();
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     usage_cache_read INTEGER NOT NULL DEFAULT 0, usage_cache_write INTEGER NOT NULL DEFAULT 0,
     cost REAL NOT NULL DEFAULT 0, llm_cost REAL NOT NULL DEFAULT 0,
     priced INTEGER NOT NULL DEFAULT 0, ctx INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, updated TEXT NOT NULL
+    revision INTEGER NOT NULL DEFAULT 0, input TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, updated TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd);
 CREATE TABLE IF NOT EXISTS history (session TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session, seq));
@@ -66,7 +66,7 @@ fn initialize_schema(c: &mut Connection) -> rusqlite::Result<()> {
     }
     if version == 0 {
         tx.execute_batch("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS records; DROP TABLE IF EXISTS history; DROP TABLE IF EXISTS providers; DROP TABLE IF EXISTS state;")?;
-    } else if version < SCHEMA_VERSION {
+    } else if version < 4 {
         if version == 1 {
             tx.execute_batch(
                 "ALTER TABLE providers ADD COLUMN headers TEXT NOT NULL DEFAULT '{}';",
@@ -75,7 +75,11 @@ fn initialize_schema(c: &mut Connection) -> rusqlite::Result<()> {
         tx.execute_batch("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS history;")?;
     }
     if version < SCHEMA_VERSION {
-        tx.execute_batch(SCHEMA)?;
+        if version == 4 {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN input TEXT NOT NULL DEFAULT '';")?;
+        } else {
+            tx.execute_batch(SCHEMA)?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     tx.commit()
@@ -266,8 +270,30 @@ mod tests {
             ],
             [0, 0, 1, 1]
         );
-        c.execute_batch("PRAGMA user_version = 5;").unwrap();
+        c.execute_batch("PRAGMA user_version = 6;").unwrap();
         assert!(initialize_schema(&mut c).is_err());
+    }
+
+    #[test]
+    fn schema_v5_adds_drafts_without_resetting_v4_history() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(&SCHEMA.replace(", input TEXT NOT NULL DEFAULT ''", ""))
+            .unwrap();
+        c.execute_batch("INSERT INTO sessions(id, cwd, title, model, effort, created, updated) VALUES ('s', '/', 't', 'm', 'e', '', '');
+            INSERT INTO history VALUES ('s', 1, 'kept');
+            PRAGMA user_version = 4;").unwrap();
+        initialize_schema(&mut c).unwrap();
+        let (title, input, history): (String, String, String) = c
+            .query_row(
+                "SELECT title, input, body FROM sessions JOIN history ON session=id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (title.as_str(), input.as_str(), history.as_str()),
+            ("t", "", "kept")
+        );
     }
 
     #[test]

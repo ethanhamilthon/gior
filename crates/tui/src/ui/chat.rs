@@ -21,6 +21,7 @@ static NEXT_ENTRY: AtomicU64 = AtomicU64::new(0);
 pub struct ChatRow {
     pub line: Line,
     pub hit: Option<HitRow>,
+    pub tiles: Vec<crate::frame::images::Tile>,
 }
 const STREAMS: usize = 8;
 
@@ -30,6 +31,7 @@ pub struct Chat {
     pub(crate) pinned: Vec<(String, String, Cache, u64)>,
     pub(crate) tick: usize,
     streams: Vec<(usize, Stream)>,
+    graphics: bool,
 }
 
 impl Chat {
@@ -65,13 +67,14 @@ impl Chat {
                 output,
                 exit,
                 diffs,
-                ..
+                images,
             } => Entry::Tool {
                 id: id.clone(),
                 input: code.clone(),
                 output: Some(output.clone()),
                 code: *exit,
                 diffs: diffs.clone(),
+                images: images.iter().map(|s| s.as_str().into()).collect(),
             },
             Record::Message {
                 level: Level::Notice,
@@ -191,12 +194,21 @@ impl Chat {
         }
     }
 
+    pub fn set_graphics(&mut self, graphics: bool) {
+        if self.graphics != graphics {
+            self.graphics = graphics;
+            for (_, cache, _) in &mut self.entries {
+                *cache = None;
+            }
+        }
+    }
+
     fn rows(&mut self, i: usize, width: usize, p: &Palette) -> &[MessageRow] {
         let (e, cache, _) = &mut self.entries[i];
         if cache.as_ref().is_none_or(|(w, _)| *w != width) {
             use crate::kit::rich::stream;
             let live = self.streams.iter_mut().find(|(n, _)| *n == i);
-            let lines = match (&*e, live) {
+            let mut lines = match (&*e, live) {
                 (Entry::Assistant(t), Some((_, s))) => {
                     let mut lines = stream::markdown(&mut s.message, t, message_width(width), p);
                     for l in &mut lines {
@@ -226,6 +238,28 @@ impl Chat {
                 ) => message(e, width, p),
                 (e, _) => decorations(render(e, width, p)),
             };
+            if let Entry::Tool { images, .. } = e
+                && !images.is_empty()
+            {
+                use crate::frame::images::{Source, tiles};
+                let previews = if self.graphics {
+                    tiles(images.iter().cloned().map(Source::Data), width, 5)
+                } else {
+                    vec![]
+                };
+                if let Some(rows) = previews.first().map(|t| t.rows) {
+                    lines.push(MessageRow {
+                        tiles: previews,
+                        ..MessageRow::decoration(vec![])
+                    });
+                    lines.extend((1..rows).map(|_| MessageRow::decoration(vec![])));
+                } else {
+                    lines.push(MessageRow::decoration(vec![crate::kit::text::span(
+                        format!("  [images: {}]", images.len()),
+                        crate::kit::style::Style::fg(p.border),
+                    )]));
+                }
+            }
             *cache = Some((width, lines));
         }
         let (_, lines) = cache.as_mut().unwrap();
@@ -370,6 +404,7 @@ fn push_rev(
             let row = &lines[index];
             ChatRow {
                 line: row.line.clone(),
+                tiles: row.tiles.clone(),
                 hit: row.copy.clone().map(|copy| HitRow { id, index, copy }),
             }
         });
@@ -597,6 +632,7 @@ mod tests {
             output: "1".into(),
             code: Some(0),
             diffs: vec![],
+            images: vec![],
         });
         assert!(
             app.chat.lines(n, 40, &app.palette)[0][0]

@@ -1,4 +1,3 @@
-use crate::kit::editor::AtomKind;
 use crate::kit::style::Palette;
 use crate::ui::app::App;
 use crate::ui::panel::Panel;
@@ -199,14 +198,6 @@ impl App {
                     self.editor.cut_command_arg();
                 }
             }
-            (Kind::Prompt, Some(v)) => {
-                self.cut_token();
-                self.editor
-                    .insert_atom(&format!("#{v}"), AtomKind::Prompt(v.clone()));
-                self.editor.insert(" ");
-                self.dismissed = None;
-                self.update_token_picker();
-            }
             (Kind::File, Some(v)) if v.ends_with('/') => self.replace_token(&format!("@{v}")),
             (Kind::File, Some(v)) => self.insert_file(&v),
             (Kind::Resume, Some(v)) => self.switch(Some(v)),
@@ -284,9 +275,12 @@ impl App {
 
     fn insert_file(&mut self, v: &str) {
         self.cut_token();
+        let path = crate::kit::files::path(v);
         self.editor
-            .insert_atom(&format!("@{v}"), AtomKind::File(crate::kit::files::path(v)));
+            .insert_attachment(&path, crate::frame::images::is_image(&path));
         self.editor.insert(" ");
+        self.dismissed = None;
+        self.finish_edit(None);
     }
 }
 

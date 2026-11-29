@@ -11,7 +11,7 @@ use tuse_api::Usage;
 use tuse_config::Config;
 
 const COLS: &str = "id, cwd, title, model, effort, started, created, updated, usage_input,
-    usage_output, usage_cache_read, usage_cache_write, cost, llm_cost, priced, ctx, revision";
+    usage_output, usage_cache_read, usage_cache_write, cost, llm_cost, priced, ctx, revision, input";
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Meta {
@@ -21,6 +21,8 @@ pub struct Meta {
     pub model: String,
     pub effort: String,
     pub started: bool,
+    #[serde(skip)]
+    pub(crate) input: String,
     pub created: String,
     pub updated: String,
     #[serde(skip)]
@@ -115,6 +117,16 @@ impl SessionDir {
         })
     }
 
+    pub(crate) fn set_input(&self, input: &str) -> Result<(), String> {
+        db::with(|c| {
+            c.execute(
+                "UPDATE sessions SET input=?2, updated=?3 WHERE id=?1",
+                params![self.id, input, crate::id::now()],
+            )
+            .map(|_| ())
+        })
+    }
+
     pub(crate) fn append(&self, records: &[Record], config: &Config) -> Result<(), String> {
         self.write(None, None, records, config).map(|_| ())
     }
@@ -130,8 +142,8 @@ impl SessionDir {
         db::transaction(|tx| {
             if let Some(m) = meta {
                 tx.execute(
-                    "UPDATE sessions SET title=?2, model=?3, effort=?4 WHERE id=?1",
-                    params![id, m.title, m.model, m.effort],
+                    "UPDATE sessions SET title=?2, model=?3, effort=?4, input=?5 WHERE id=?1",
+                    params![id, m.title, m.model, m.effort, m.input],
                 )?;
             }
             if let Some(history) = replacement {
@@ -190,8 +202,8 @@ impl SessionDir {
         let started = records.iter().any(|r| matches!(r, Record::User { .. }));
         db::transaction(|tx| {
             tx.execute(
-                "INSERT INTO sessions(id,cwd,title,model,effort,started,created,updated) VALUES (?1,?2,?3,?4,?5,?6,?7,?7)",
-                params![meta.id, meta.cwd, meta.title, meta.model, meta.effort, started, meta.created],
+                "INSERT INTO sessions(id,cwd,title,model,effort,started,created,updated,input) VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8)",
+                params![meta.id, meta.cwd, meta.title, meta.model, meta.effort, started, meta.created, meta.input],
             )?;
             insert(tx, &meta.id, records)
         })
@@ -283,6 +295,7 @@ impl Meta {
             priced: r.get(14)?,
             ctx: r.get(15)?,
             revision: r.get(16)?,
+            input: r.get(17)?,
         })
     }
 
@@ -299,7 +312,7 @@ impl Meta {
 
     pub fn list(cwd: &Path) -> Vec<Self> {
         db::with(|c| {
-            let mut q = c.prepare(&format!("SELECT {COLS} FROM sessions WHERE cwd=?1 AND started=1 ORDER BY updated DESC, id DESC"))?;
+            let mut q = c.prepare(&format!("SELECT {COLS} FROM sessions WHERE cwd=?1 AND (started=1 OR input<>'') ORDER BY updated DESC, id DESC"))?;
             q.query_map([cwd.display().to_string()], Self::decode)?.collect()
         }).unwrap_or_default()
     }

@@ -40,6 +40,7 @@ fn mock_provider() -> String {
 }
 
 fn serve_plugin(name: &str, version: &str) -> String {
+    let key = version.replace('.', "_");
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
     {
         let mut tar = tar::Builder::new(&mut enc);
@@ -50,7 +51,7 @@ fn serve_plugin(name: &str, version: &str) -> String {
             ),
             (
                 "r/init.lua",
-                format!(r#"return {{ prompts = {{ {name} = "v{version}" }} }}"#),
+                format!("return {{ functions = {{ v{key} = function() end }} }}"),
             ),
         ] {
             let mut h = tar::Header::new_gnu();
@@ -282,14 +283,14 @@ fn rpc_providers_and_plugins_parity_redaction_disconnect_and_reload_timing() {
     assert_eq!(pl_get["manifest"]["name"], "rpcplug");
 
     assert!(
-        call(&tx, &out, 19, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"]
+        call(&tx, &out, 19, "config.get", json!({}))["result"]["functions"]["rpcplug.v1_0_0"]
             .is_null()
     );
     assert!(call(&tx, &out, 20, "config.reload", json!({}))["error"].is_null());
     event(&out, "reloaded");
     assert_eq!(
-        call(&tx, &out, 21, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"],
-        "v1.0.0"
+        call(&tx, &out, 21, "config.get", json!({}))["result"]["functions"]["rpcplug.v1_0_0"],
+        "custom"
     );
 
     unsafe {
@@ -305,13 +306,13 @@ fn rpc_providers_and_plugins_parity_redaction_disconnect_and_reload_timing() {
         .clone();
     assert_eq!(upd["updated"][0]["version"], "2.0.0");
     assert_eq!(
-        call(&tx, &out, 23, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"],
-        "v1.0.0"
+        call(&tx, &out, 23, "config.get", json!({}))["result"]["functions"]["rpcplug.v1_0_0"],
+        "custom"
     );
     assert!(call(&tx, &out, 24, "config.reload", json!({}))["error"].is_null());
     assert_eq!(
-        call(&tx, &out, 25, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"],
-        "v2.0.0"
+        call(&tx, &out, 25, "config.get", json!({}))["result"]["functions"]["rpcplug.v2_0_0"],
+        "custom"
     );
 
     call(
@@ -345,12 +346,12 @@ fn rpc_providers_and_plugins_parity_redaction_disconnect_and_reload_timing() {
         0
     );
     assert_eq!(
-        call(&tx, &out, 29, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"],
-        "v2.0.0"
+        call(&tx, &out, 29, "config.get", json!({}))["result"]["functions"]["rpcplug.v2_0_0"],
+        "custom"
     );
     assert!(call(&tx, &out, 30, "config.reload", json!({}))["error"].is_null());
     assert!(
-        call(&tx, &out, 31, "config.get", json!({}))["result"]["prompts"]["rpcplug:rpcplug"]
+        call(&tx, &out, 31, "config.get", json!({}))["result"]["functions"]["rpcplug.v2_0_0"]
             .is_null()
     );
 

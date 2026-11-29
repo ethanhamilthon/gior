@@ -14,7 +14,6 @@ pub enum ManagePick {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Command,
-    Prompt,
     CommandArg(String),
     File,
     Resume,
@@ -29,10 +28,7 @@ pub enum Kind {
 
 impl Kind {
     pub fn is_token(&self) -> bool {
-        matches!(
-            self,
-            Kind::Command | Kind::CommandArg(_) | Kind::Prompt | Kind::File
-        )
+        matches!(self, Kind::Command | Kind::CommandArg(_) | Kind::File)
     }
 
     pub fn is_searchable(&self) -> bool {
@@ -225,16 +221,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_pickers_match_name_prefixes_only() {
-        let names = ["imagegen", "openspec", "release", "srt", "use-figma"];
-        let mut prompts = Picker::new(
-            Kind::Prompt,
-            names.map(|n| item(format!("#{n}"), "release", n)).into(),
-        );
-        for q in ["r", "REL"] {
-            prompts.filter(q);
-            assert_eq!(prompts.shown, [2]);
-        }
+    fn command_picker_matches_name_prefixes_only() {
         let mut commands = Picker::new(
             Kind::Command,
             COMMANDS.map(|(n, d)| item(format!("/{n}"), d, n)).into(),

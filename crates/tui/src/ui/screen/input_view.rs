@@ -289,8 +289,8 @@ mod tests {
         app.input_cols = 60;
         app.editor.insert("#typed ");
         app.editor.insert_atom(
-            "#review",
-            crate::kit::editor::AtomKind::Prompt("review".into()),
+            "@review",
+            crate::kit::editor::AtomKind::File("review".into()),
         );
         app.editor.insert(" x");
         let view = app.editor.view(60);
@@ -301,7 +301,7 @@ mod tests {
             .filter(|s| s.style.fg == app.palette.accent && s.style.fg.is_some())
             .map(|s| s.text.as_str())
             .collect();
-        assert_eq!(accent, ["#review"]);
+        assert_eq!(accent, ["@review"]);
         crate::ui::app::cleanup(app);
     }
 }

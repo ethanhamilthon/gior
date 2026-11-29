@@ -68,6 +68,8 @@ pub struct App {
     pub page_rows: usize,
     pub dismissed: Option<String>,
     pub saved_editor: Option<Editor>,
+    pub(super) input: String,
+    pub(crate) graphics: bool,
     pub file_dir: String,
     pub turn_error: Option<String>,
     pub flash: Option<(String, std::time::Instant)>,
@@ -102,6 +104,7 @@ impl App {
             None => session.subscribe(),
         };
         let chat = Chat::from_session(&session);
+        let input = session.input();
         App {
             session,
             events,
@@ -111,7 +114,9 @@ impl App {
             palette_gen: 0,
             chat,
             refresh_history: false,
-            editor: Editor::default(),
+            editor: Editor::from_input(&input),
+            input,
+            graphics: false,
             selection: Default::default(),
             chat_pad: 0,
             chat_hits: vec![],
@@ -210,10 +215,7 @@ impl App {
 
     pub fn fork(&mut self, index: usize) {
         match self.session.fork(index) {
-            Ok((s, draft)) => {
-                *self = App::with_wake(s, self.wake.clone());
-                self.editor.insert(&draft);
-            }
+            Ok((s, _)) => *self = App::with_wake(s, self.wake.clone()),
             Err(e) => self.error(e),
         }
     }

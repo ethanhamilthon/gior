@@ -7,9 +7,8 @@ use tuse_core::{Event, Mode, Options, Session, Start, UserInput};
 fn config(tag: &str) -> String {
     format!(
         r#"return {{
-  other = {{ prompts = {{ untouched = "{tag}" }} }},
+  systems = {{ test = "{tag}", other = "{tag}" }},
   test = {{
-    prompts = {{ tag = "{tag}" }},
     commands = {{ again = function() require("tuse").reload() end }},
     hook = {{
       user_message = function() require("tuse").reload() end,
@@ -19,14 +18,17 @@ fn config(tag: &str) -> String {
     )
 }
 
+fn system(s: &Session, key: &str) -> String {
+    let tuse_config::Systems::Named(map) = &s.config().systems else {
+        panic!("expected named systems")
+    };
+    map[key].clone()
+}
+
 fn wait_tag(s: &Session, tag: &str) {
     let end = Instant::now() + Duration::from_secs(5);
-    while s.config().prompts["test:tag"] != tag {
-        assert!(
-            Instant::now() < end,
-            "still {}",
-            s.config().prompts["test:tag"]
-        );
+    while system(s, "test") != tag {
+        assert!(Instant::now() < end, "still {}", system(s, "test"));
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -59,7 +61,7 @@ fn reload_from_the_agent_commands_and_hooks() {
     std::fs::write(&cfg, config("v2").replace("user_message", "process_start")).unwrap();
     s.run_command("test:again", &[]).unwrap();
     wait_tag(&s, "v2");
-    assert_eq!(s.config().prompts["other:untouched"], "v2");
+    assert_eq!(system(&s, "other"), "v2");
 
     std::fs::write(&cfg, config("v3")).unwrap();
     s.submit(UserInput::text("go"));
@@ -76,12 +78,12 @@ fn reload_from_the_agent_commands_and_hooks() {
     }
     assert!(output.contains("reloaded"), "{output}");
     wait_tag(&s, "v3");
-    assert_eq!(s.config().prompts["other:untouched"], "v3");
+    assert_eq!(system(&s, "other"), "v3");
 
     std::fs::write(&cfg, config("v4")).unwrap();
     s.submit(UserInput::text("hook only"));
     wait_tag(&s, "v4");
-    assert_eq!(s.config().prompts["other:untouched"], "v4");
+    assert_eq!(system(&s, "other"), "v4");
 
     std::fs::write(&cfg, "return { bad = { typo_key = 1 } }").unwrap();
     s.run_command("test:again", &[]).unwrap();
@@ -92,7 +94,7 @@ fn reload_from_the_agent_commands_and_hooks() {
             _ => {}
         }
     }
-    assert_eq!(s.config().prompts["test:tag"], "v4");
+    assert_eq!(system(&s, "test"), "v4");
     s.close();
     common::cleanup(&dir);
 }

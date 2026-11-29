@@ -6,7 +6,7 @@ How Tuse finds, composes, and runs its namespaced Lua configs, global config, an
 
 Tuse reads one Lua file: nonblank `$TUSE_GLOBAL_CONFIG`, then `~/.config/tuse.lua`, then `~/.config/tuse/init.lua`. An override expands `~/`, resolves relative paths against the session directory, and uses `init.lua` when it names a directory. An invalid explicit path fails rather than falling back. With no file, defaults apply. `--no-global` skips the lookup entirely. A project `./tuse.lua` is never auto-discovered.
 
-The global file returns a table. Set `ui`, `systems`, `models`, and the optional `open` callback at the top level. Other entries are namespaces containing `functions`, `prompts`, `commands`, or `hook`:
+The global file returns a table. Set `ui`, `systems`, `models`, and the optional `open` callback at the top level. Other entries are namespaces containing `functions`, `commands`, or `hook`:
 
 ```lua
 return {
@@ -14,7 +14,6 @@ return {
   systems = { rules = "Run the tests before finishing." },
   models = { ["provider/model"] = { window = 128000 } },
   work = {
-    prompts = { review = "Review the diff." },
     commands = { hello = function() print("hello") end },
     functions = { ping = function() return "pong" end },
   },
@@ -25,7 +24,7 @@ To reuse a trusted Lua file, load it explicitly, for example `return assert(load
 
 ## Installed plugins
 
-An installed plugin is a directory under `$TUSE_HOME/plugins/` (default `~/.tuse/plugins/`) with a `tuse-plugin.json` manifest. The manifest has required `version`, optional `name`, and `entrypoint` defaulting to `init.lua`. The relative entrypoint must stay within the plugin root. The entrypoint returns a flat table of `functions`, `prompts`, `commands`, and/or `hook`. Tuse uses the plugin name as its namespace: `demo.ping()`, `#demo:review`, `/demo:hello`. A collision with a user namespace fails validation; the tables are never merged.
+An installed plugin is a directory under `$TUSE_HOME/plugins/` (default `~/.tuse/plugins/`) with a `tuse-plugin.json` manifest. The manifest has required `version`, optional `name`, and `entrypoint` defaulting to `init.lua`. The relative entrypoint must stay within the plugin root. The entrypoint returns a flat table of `functions`, `commands`, and/or `hook`. Tuse uses the plugin name as its namespace: `demo.ping()` and `/demo:hello`. A collision with a user namespace fails validation; the tables are never merged.
 
 Management is through `/plugins`, Lua `plugins.*`, and JSON-RPC `plugins.*`. Non-lazy installed plugins activate on startup or a successful full reload, unless `--no-plugins` is set. Installation and updates alone do not change the running config.
 
@@ -56,7 +55,7 @@ In config code the host functions are **not** globals: get them from `local t = 
 
 ## Global settings and namespace keys
 
-Global settings are `ui`, `models`, `systems`, and `open`. Namespaces accept only `functions` (named callbacks), `prompts` (named literal strings), `commands` (named zero-argument callbacks), and `hook` (event-to-callback table). Unknown keys and wrong types fail with a source path.
+Global settings are `ui`, `models`, `systems`, and `open`. Namespaces accept only `functions` (named callbacks), `commands` (named zero-argument callbacks), and `hook` (event-to-callback table). Unknown keys and wrong types fail with a source path. Replace legacy `prompts` entries with commands that call `session.set{input = "..."}`.
 
 ### Theme and UI
 
@@ -156,4 +155,4 @@ Optional `open(target, kind)` receives a resolved path or supported URL with kin
 1. If evaluation or validation fails, `Reload failed: …` is shown and the old config, hooks, functions, and cached modules are restored.
 2. If it succeeds, the new config takes over, the first `system` history record is rebuilt, and `config_load` hooks run.
 
-`/config` and JSON-RPC `config.get` show every resolved config field: active `plugins` (`[{ name, version }]`), `models` (including `efforts`), raw `ui.theme` links, `ui` (including `picker`), `open`, `systems`, `prompts`, `functions`, `hook`, and `commands`. Saved providers are inspected separately via `providers.list` (`[{ name, type, base }]`), `/providers list`, or `tuse providers --json`. Secrets and Lua function bodies are never exposed.
+`/config` and JSON-RPC `config.get` show every resolved config field: active `plugins` (`[{ name, version }]`), `models` (including `efforts`), raw `ui.theme` links, `ui` (including `picker`), `open`, `systems`, `functions`, `hook`, and `commands`. Saved providers are inspected separately via `providers.list` (`[{ name, type, base }]`), `/providers list`, or `tuse providers --json`. Secrets and Lua function bodies are never exposed.

@@ -159,13 +159,6 @@ pub fn panel(cfg: &Config, p: &Palette) -> Panel {
         },
     );
     sec(
-        "Prompts",
-        cfg.prompts
-            .iter()
-            .map(|(n, b)| kv(&format!("#{n}"), first_line(b), fg))
-            .collect(),
-    );
-    sec(
         "Functions",
         cfg.functions
             .iter()
@@ -259,8 +252,6 @@ mod tests {
             name: "demo".into(),
             version: "1.0.0".into(),
         });
-        cfg.prompts
-            .insert("work:review".into(), "Review code".into());
         cfg.functions.insert("helper".into(), FunctionKind::Custom);
         cfg.functions.insert("sh".into(), FunctionKind::Override);
         cfg.functions
@@ -277,9 +268,7 @@ mod tests {
             .flatten()
             .map(|s| s.text)
             .collect();
-        for s in
-            "UI|Plugins|Models|Theme|System prompts|Prompts|Functions|Hooks|Commands".split('|')
-        {
+        for s in "UI|Plugins|Models|Theme|System prompts|Functions|Hooks|Commands".split('|') {
             assert!(text.contains(s), "missing {s}");
         }
         let json: serde_json::Value = serde_json::from_str(&cfg.to_json()).unwrap();
@@ -312,10 +301,9 @@ mod tests {
                 "/config misses `{k}`"
             );
         }
-        assert!(text.contains("p/big") && text.contains("#work:review"));
+        assert!(text.contains("p/big"));
         assert!(
             text.contains("/test:hello")
-                && text.contains("#work:review")
                 && text.contains("helper")
                 && text.contains("sh  [override]")
                 && text.contains("fs.delete  [disabled]")

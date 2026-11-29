@@ -89,3 +89,70 @@ fn lifecycle_order_and_stopped_reply() {
     assert!(log.contains("user_message\nagent_message\nturn_stopped\n"));
     common::cleanup(&dir);
 }
+#[test]
+fn input_change_reports_committed_lua_and_tui_edits() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let addr = common::provider(vec![]);
+    let (dir, cfg) = common::setup(
+        "draft-hook",
+        &addr,
+        r#"
+        hook = { input_change = function(e)
+            local t = require("tuse")
+            assert(e.event == "input_change")
+            t.fs.append("changes", e.source .. ":" .. e.input .. "\n")
+        end },
+        commands = { draft = function()
+            local t = require("tuse")
+            assert(not pcall(t.session.set, {input="bad", title=""}))
+            assert(t.session.get().input == "initial")
+            t.session.set{input = [[Review \file{notes.txt}]]}
+            assert(t.session.get().input == [[Review \file{notes.txt}]])
+            t.session.set{input = t.session.get().input}
+        end },
+    "#,
+    );
+    unsafe {
+        std::env::set_var("TUSE_GLOBAL_CONFIG", cfg);
+    }
+    let s = Session::open(Options {
+        cwd: dir.clone(),
+        mode: Mode::Tui,
+        resume: None,
+        start: Start::Launch,
+        flags: Default::default(),
+    })
+    .unwrap();
+    assert!(s.edit_input("", "initial").unwrap());
+    assert!(!s.edit_input("", "stale").unwrap());
+    let rx = s.subscribe();
+    s.run_command("test:draft", &[]).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let changes = loop {
+        let changes = std::fs::read_to_string(dir.join("changes")).unwrap_or_default();
+        if changes.lines().count() >= 2 {
+            break changes;
+        }
+        assert!(std::time::Instant::now() < deadline, "{changes:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(changes, "tui:initial\nlua:Review \\file{notes.txt}\n");
+    assert_eq!(s.input(), r"Review \file{notes.txt}");
+    assert!(
+        !s.records()
+            .iter()
+            .any(|r| matches!(r, tuse_core::Record::User { .. }))
+    );
+    s.close();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("changes")).unwrap(),
+        changes
+    );
+    assert_eq!(
+        rx.try_iter()
+            .filter(|e| matches!(e, Event::InputChanged))
+            .count(),
+        2
+    );
+    common::cleanup(&dir);
+}

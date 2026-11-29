@@ -136,7 +136,7 @@ fn main_loop(
     let input = TerminalInput::start(wake.clone())?;
     let mut app = ui::app::App::with_wake(session, Some(wake));
     let mut out = BufWriter::with_capacity(1 << 16, stdout());
-    let mut renderer = frame::draw::Renderer::default();
+    let mut renderer = frame::draw::Renderer::new();
     let (mut w, mut h) = terminal::size()?;
     let mut dirty = true;
     let mut immediate = true;
@@ -187,6 +187,7 @@ fn main_loop(
             immediate = true;
         }
     }
+    let _ = renderer.clear_images(&mut out);
     drop(input);
     let session = app.session();
     let id = app.finish();

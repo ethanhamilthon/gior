@@ -67,7 +67,7 @@ pub fn check_function_path(path: &str) -> Option<&'static str> {
     None
 }
 
-pub const HOOK_EVENTS: [&str; 13] = [
+pub const HOOK_EVENTS: [&str; 14] = [
     "config_load",
     "process_start",
     "process_end",
@@ -75,6 +75,7 @@ pub const HOOK_EVENTS: [&str; 13] = [
     "session_resumed",
     "session_close",
     "session_updated",
+    "input_change",
     "user_message",
     "agent_message",
     "turn_error",

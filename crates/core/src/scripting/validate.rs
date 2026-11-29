@@ -78,25 +78,11 @@ pub(crate) fn register(
     for (owner, (src, values)) in owners {
         for (section, value) in str_entries(&values, &src, Some(&owner))? {
             let path = format!("{src}: {owner}.{section}");
-            if !matches!(
-                section.as_str(),
-                "functions" | "prompts" | "commands" | "hook"
-            ) {
+            if !matches!(section.as_str(), "functions" | "commands" | "hook") {
                 return Err(format!("{path}: unknown namespace field"));
             }
             for (name, value) in str_entries(&table(value, &path)?, &path, None)? {
                 let at = format!("{path}.{name}");
-                if section == "prompts" {
-                    if !valid_name(&name) {
-                        return Err(format!("{at}: invalid prompt name"));
-                    }
-                    let Value::String(text) = value else {
-                        return Err(format!("{at}: expected prompt text"));
-                    };
-                    cfg.prompts
-                        .insert(format!("{owner}:{name}"), text.to_string_lossy());
-                    continue;
-                }
                 let Value::Function(callback) = value else {
                     return Err(format!("{at}: expected a function"));
                 };

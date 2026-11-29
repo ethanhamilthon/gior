@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Renderer {
     prev: Vec<Line>,
+    graphics: bool,
+    prev_images: Vec<(usize, super::images::Tile)>,
+    image_pad: usize,
     size: (usize, usize),
     palette_gen: u64,
     repainted: Option<Instant>,
@@ -22,6 +25,20 @@ pub struct Renderer {
 const REPAINT_EVERY: Duration = Duration::from_secs(5);
 
 impl Renderer {
+    pub fn new() -> Self {
+        Self {
+            graphics: super::images::supported(),
+            ..Self::default()
+        }
+    }
+    pub fn clear_images(&mut self, sink: &mut impl Write) -> std::io::Result<()> {
+        for i in 0..self.prev_images.len() {
+            super::images::delete(sink, i as u32 + 1)?;
+        }
+        self.prev_images.clear();
+        sink.flush()
+    }
+
     pub fn draw(
         &mut self,
         app: &mut App,
@@ -42,14 +59,23 @@ impl Renderer {
             self.prev.clear();
             self.repainted = Some(Instant::now());
         }
+        app.graphics = self.graphics;
+        app.chat.set_graphics(self.graphics);
         let Frame {
             screen,
             pad,
             base,
             cursor,
-            ..
+            images,
         } = app.compose(w, h);
         out.queue(BeginSynchronizedUpdate)?.queue(Hide)?;
+        let redraw_images =
+            self.prev.is_empty() || self.image_pad != pad || self.prev_images != images;
+        if redraw_images {
+            for i in 0..self.prev_images.len() {
+                super::images::delete(out, i as u32 + 1)?;
+            }
+        }
         for (y, line) in screen.iter().enumerate() {
             if self.prev.get(y) == Some(line) {
                 continue;
@@ -71,6 +97,13 @@ impl Renderer {
                 .queue(ResetColor)?;
         }
         self.prev = screen;
+        if redraw_images {
+            for (i, (row, tile)) in images.iter().enumerate() {
+                super::images::draw(out, i as u32 + 1, tile, *row, pad)?;
+            }
+            self.prev_images = images;
+            self.image_pad = pad;
+        }
 
         if let Some((x, y)) = cursor {
             out.queue(MoveTo(x, y))?;
@@ -173,6 +206,52 @@ mod tests {
         let mut out = Writes(vec![], 0);
         renderer.draw(app, &mut out, 40, 10).unwrap();
         (String::from_utf8_lossy(&out.0).into_owned(), out.1)
+    }
+
+    #[test]
+    fn kitty_draws_both_preview_locations_and_removes_obsolete_placements() {
+        use base64::Engine;
+        use tuse_core::Record;
+        let mut app = crate::ui::app::test_app("kitty-previews");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let path = app.cwd.join("sample.png");
+        std::fs::write(&path, png.get_ref()).unwrap();
+        app.editor.insert_image(path);
+        let data = base64::engine::general_purpose::STANDARD.encode(png.get_ref());
+        app.chat.push_record(
+            &Record::Lua {
+                id: "img".into(),
+                code: "return fs.read('sample.png')".into(),
+                output: "[image]".into(),
+                exit: Some(0),
+                images: vec![format!("data:image/png;base64,{data}")],
+                diffs: vec![],
+            },
+            &str::to_owned,
+        );
+        let mut renderer = Renderer {
+            graphics: true,
+            ..Renderer::default()
+        };
+        let draw = |renderer: &mut Renderer, app: &mut App, width| {
+            let mut out = Vec::new();
+            renderer.draw(app, &mut out, width, 24).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let frame = draw(&mut renderer, &mut app, 80);
+        assert_eq!(frame.matches("\x1b_Ga=T").count(), 2);
+        assert!(!draw(&mut renderer, &mut app, 80).contains("\x1b_G"));
+        app.editor.clear();
+        let frame = draw(&mut renderer, &mut app, 80);
+        assert_eq!(frame.matches("\x1b_Ga=T").count(), 1);
+        assert_eq!(frame.matches("\x1b_Ga=d").count(), 2);
+        let text_only = draw(&mut Renderer::default(), &mut app, 80);
+        assert!(text_only.contains("[images: 1]"));
+        assert!(!text_only.contains("\x1b_G"));
+        crate::ui::app::cleanup(app);
     }
 
     #[test]

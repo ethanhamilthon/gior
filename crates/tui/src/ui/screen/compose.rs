@@ -1,3 +1,4 @@
+use crate::frame::images::{Source, Tile, tiles};
 use crate::kit::selection::{HitRow, PICKER_BASE, is_overlay};
 use crate::kit::style::Style;
 use crate::kit::text::{CopyRow, CopySpan, Line, width};
@@ -21,6 +22,7 @@ pub(crate) struct Frame {
     pub pad: usize,
     pub base: Style,
     pub cursor: Option<(u16, u16)>,
+    pub images: Vec<(usize, Tile)>,
 }
 
 impl App {
@@ -69,7 +71,27 @@ impl App {
         let input_top = crow
             .saturating_sub(input_h.saturating_sub(1))
             .min(view.rows.len().saturating_sub(input_h));
-        let chat_h = h.saturating_sub(extra + gap + input_h);
+        let previews = if self.graphics
+            && self.saved_editor.is_none()
+            && self.picker.is_none()
+            && h.saturating_sub(extra + gap + input_h) >= 5
+        {
+            tiles(
+                self.editor.refs().images.into_iter().map(|(_, path)| {
+                    Source::File(tuse_config::resolve_path(
+                        &path.to_string_lossy(),
+                        &self.cwd,
+                    ))
+                }),
+                inner,
+                3,
+            )
+        } else {
+            vec![]
+        };
+        let preview_h = previews.first().map_or(0, |t| t.rows);
+        let chat_h = h.saturating_sub(extra + gap + input_h + preview_h);
+        let mut images = Vec::new();
         self.page_rows = chat_h;
         let mut screen: Vec<Line> = Vec::with_capacity(h);
 
@@ -170,6 +192,13 @@ impl App {
             screen.resize_with(history_h - view.len(), Vec::new);
             self.chat_hits.resize_with(screen.len(), || None);
             for row in view {
+                let y = screen.len();
+                images.extend(
+                    row.tiles
+                        .into_iter()
+                        .filter(|t| y + t.rows <= history_h)
+                        .map(|tile| (y, tile)),
+                );
                 screen.push(row.line);
                 self.chat_hits.push(row.hit);
             }
@@ -185,6 +214,9 @@ impl App {
         if gap == 1 {
             screen.push(Vec::new());
         }
+        let y = screen.len();
+        images.extend(previews.into_iter().map(|tile| (y, tile)));
+        screen.resize_with(y + preview_h, Vec::new);
         let composer_top = screen.len();
         view.rows
             .resize_with(view.rows.len().max(input_h), String::new);
@@ -268,6 +300,7 @@ impl App {
             pad,
             base: Style::fg(p.fg).on(p.bg),
             cursor,
+            images,
         }
     }
 }

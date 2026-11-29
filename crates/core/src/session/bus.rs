@@ -43,6 +43,7 @@ pub(crate) enum Signal {
     Models,
     Reloaded,
     HistoryReplaced,
+    InputChanged,
     Switch(crate::event::Switch),
     UiRequest(UiRequest),
     UiClear {
@@ -102,6 +103,7 @@ impl Session {
             Signal::Models => Event::Models,
             Signal::Reloaded => Event::Reloaded,
             Signal::HistoryReplaced => Event::HistoryReplaced,
+            Signal::InputChanged => Event::InputChanged,
             Signal::Switch(switch) => Event::Switch(switch),
             Signal::UiRequest(value) => Event::UiRequest(value),
             Signal::UiClear { id } => Event::UiClear { id },

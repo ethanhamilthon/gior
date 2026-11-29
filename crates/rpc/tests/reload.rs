@@ -32,8 +32,7 @@ fn config_reload_rejects_namespace_and_applies_all_changes() {
         &config,
         r#"
         return {
-            work = {prompts = {selected = 'new'}},
-            other = {prompts = {unselected = 'new'}},
+            systems = {selected = 'new', unselected = 'new'},
         }
     "#,
     )
@@ -47,15 +46,15 @@ fn config_reload_rejects_namespace_and_applies_all_changes() {
             -32602,
         );
     }
-    assert!(call(5, "config.get", json!({}))["result"]["prompts"]["work:selected"].is_null());
+    assert!(call(5, "config.get", json!({}))["result"]["systems"]["selected"].is_null());
     assert_eq!(
         call(6, "config.reload", json!({})).get("result"),
         Some(&json!(null))
     );
     event(&out, "reloaded");
     let config = call(7, "config.get", json!({}));
-    assert!(!config["result"]["prompts"]["work:selected"].is_null());
-    assert!(!config["result"]["prompts"]["other:unselected"].is_null());
+    assert!(!config["result"]["systems"]["selected"].is_null());
+    assert!(!config["result"]["systems"]["unselected"].is_null());
     call(10, "shutdown", json!({}));
     drop(tx);
     server.join().unwrap();

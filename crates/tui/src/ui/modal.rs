@@ -124,24 +124,27 @@ mod tests {
         type_text(&mut app, "alpha be");
         assert_eq!(app.editor.text(), "alpha be");
         assert_eq!(labels(&app), ["alpha beta"]);
-        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::ALT);
         assert_eq!(app.editor.text(), "alpha ");
         press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
-        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
         type_text(&mut app, "gal");
         assert_eq!(app.editor.text(), "gal");
         assert_eq!(labels(&app), ["gallery"]);
 
         press(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
-        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
         app.paste("/history\n+lu");
         assert_eq!(app.editor.text(), "/history +lu");
         assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Resume);
         assert_eq!(labels(&app), ["/history +lua"]);
-        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
         press(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert!(!app.quit && app.picker.is_some());
+        assert!(app.editor.is_empty() && !app.quit && app.picker.is_some());
 
         press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.picker.is_none() && app.saved_editor.is_none());
@@ -210,7 +213,8 @@ mod tests {
         assert_eq!(app.editor.text(), "zzz-none");
         assert!(app.picker.as_ref().unwrap().shown.is_empty());
 
-        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
         app.paste("mm/plain");
         press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
         assert!(app.picker.is_none());

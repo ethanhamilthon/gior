@@ -28,7 +28,12 @@ impl Session {
     }
 
     pub(crate) fn set_session(self: &Arc<Self>, update: Update) -> Result<(), String> {
-        let changed = self.update(update, true)?;
+        let input = update.input.clone();
+        let mut changed = self.update(update, true)?;
+        if changed.contains(&"input") {
+            self.input_hook(&input.unwrap(), "lua");
+            changed.retain(|field| *field != "input");
+        }
         if !changed.is_empty() {
             self.hook(
                 "session_updated",
@@ -124,9 +129,17 @@ impl Session {
                 changed.push("history");
             }
         }
+        let input_changed = update.input.is_some_and(|input| {
+            if meta.input == input {
+                return false;
+            }
+            meta.input = input;
+            changed.push("input");
+            true
+        });
         let deferred = st.tool_step;
         let replacement = if deferred { None } else { history.as_deref() };
-        if replacement.is_some() || !records.is_empty() {
+        if input_changed || replacement.is_some() || !records.is_empty() {
             self.write_history(&mut st, Some(&meta), replacement, &records, &config)?;
         }
         if deferred {
@@ -144,7 +157,48 @@ impl Session {
         if !records.is_empty() {
             self.emit(Signal::Usage);
         }
+        if input_changed {
+            self.emit(Signal::InputChanged);
+        }
         Ok(changed)
+    }
+
+    pub fn input(&self) -> String {
+        self.cached(&mut self.state.lock().unwrap())
+            .meta
+            .input
+            .clone()
+    }
+
+    // A stale editor must not overwrite an input set by a Lua callback.
+    pub fn edit_input(self: &Arc<Self>, expected: &str, input: &str) -> Result<bool, String> {
+        let mut st = self.state.lock().unwrap();
+        let cache = self.cached(&mut st);
+        if cache.meta.input != expected {
+            return Ok(false);
+        }
+        if input == expected {
+            return Ok(true);
+        }
+        drop(cache);
+        self.dir
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or("session closed")?
+            .set_input(input)?;
+        Arc::make_mut(st.cache.as_mut().unwrap()).meta.input = input.to_owned();
+        self.emit(Signal::InputChanged);
+        drop(st);
+        self.input_hook(input, "tui");
+        Ok(true)
+    }
+
+    fn input_hook(self: &Arc<Self>, input: &str, source: &str) {
+        self.hook(
+            "input_change",
+            serde_json::json!({"event": "input_change", "input": input, "source": source}),
+        );
     }
 
     pub(crate) fn end_tool_step(&self, st: &mut State) -> bool {

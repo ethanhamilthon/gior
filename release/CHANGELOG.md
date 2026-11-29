@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.1
+
+- **Breaking: removed named prompts.** The `prompts` config and plugin field, the `#` picker, and the JSON-RPC `turn.submit.prompts` parameter are gone. Replace named prompts with commands that fill the draft using `session.set{input = "..."}`. System prompts and `ui.pick` / `ui.ask` are unchanged.
+- **Persistent drafts.** Draft edits are saved immediately in SQLite and restored on resume, even before the first message. Lua can read or replace the draft with `session.get().input` and `session.set{input = "..."}`. The `input_change` hook sees committed edits, not slash-command or file-picker queries. Attachments round-trip as `\file{path}` and `\image{path}` tokens.
+- **Image previews.** Kitty and Ghostty show thumbnails above the composer and previews below Lua calls that read images, including on resume. Unsupported terminals and multiplexers keep text labels.
+- **Keyboard shortcuts.** `Ctrl+C` / `Cmd+C` only copy selections. Removed `Ctrl+E`, `Ctrl+U`, `Ctrl+K`, `Ctrl+W`, `Ctrl+Backspace`, and `Ctrl+D`. Use `Esc` or `/stop` to stop work and `/quit` to exit.
+- **Database upgrade.** Schema v5 adds the draft column without discarding v4 history. Tuse 0.15.0 cannot open an upgraded v5 database; keep a pre-upgrade backup if you might need to roll back.
+
 ## 0.15.0
 
 - **Breaking: in-session provider and plugin management.** Removed CLI write subcommands (`tuse connect`, `tuse disconnect`, `tuse plugins`) and Lua config `providers`. Added shared provider and plugin services exposed via TUI `/providers list|connect|update|disconnect` and `/plugins list|get|add|delete|update` (with masked, non-recording secret input), Lua `providers.*` and `plugins.*`, and direct JSON-RPC v2 methods (`providers.list/connect/update/disconnect`, `plugins.list/get/add/delete/update`). Read-only `tuse providers [--json]` and `tuse models` stay in the CLI. Plugin mutations take effect in a running session only after an explicit reload.

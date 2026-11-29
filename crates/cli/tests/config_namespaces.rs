@@ -19,12 +19,12 @@ fn flat_plugins_and_user_namespaces_share_one_registry() {
     install(
         "demo",
         r#"{"version":"1"}"#,
-        "return {prompts={review='plugin'}, functions={ping=function() end}}",
+        "return {functions={review_plugin=function() end, ping=function() end}}",
     );
     install(
         "lazy",
         r#"{"version":"1","lazy":true}"#,
-        "return {prompts={review='lazy'}}",
+        "return {functions={review_lazy=function() end}}",
     );
     install(
         "broken",
@@ -60,7 +60,7 @@ fn flat_plugins_and_user_namespaces_share_one_registry() {
         assert(type(entry) == 'function' and entry() == 42)
         return {
             models={['p/m']={efforts={}}},
-            work={prompts={review='user'}, functions={ping=function() end}},
+            work={functions={review_user=function() end, ping=function() end}},
             tools=plugins.load('lazy'),
         }
     "#,
@@ -102,10 +102,10 @@ fn flat_plugins_and_user_namespaces_share_one_registry() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let cfg = &frames.iter().find(|v| v["id"] == 1).unwrap()["result"];
-    assert_eq!(cfg["prompts"]["work:review"], "user");
-    assert_eq!(cfg["prompts"]["demo:review"], "plugin");
-    assert_eq!(cfg["prompts"]["tools:review"], "lazy");
-    assert!(cfg["prompts"].get("lazy:review").is_none());
+    assert_eq!(cfg["functions"]["work.review_user"], "custom");
+    assert_eq!(cfg["functions"]["demo.review_plugin"], "custom");
+    assert_eq!(cfg["functions"]["tools.review_lazy"], "custom");
+    assert!(cfg["functions"].get("lazy.review_lazy").is_none());
     assert_eq!(cfg["functions"]["demo.ping"], "custom");
     assert_eq!(cfg["models"]["p/m"]["efforts"], serde_json::json!([]));
     assert!(
@@ -119,7 +119,11 @@ fn flat_plugins_and_user_namespaces_share_one_registry() {
             .iter()
             .any(|v| v["id"] == 3 && v["error"]["code"] == -32602)
     );
-    fs::write(&config, "return { demo = { prompts={another='user'} } }").unwrap();
+    fs::write(
+        &config,
+        "return { demo = { functions={another=function() end} } }",
+    )
+    .unwrap();
     let out = spawn().wait_with_output().unwrap();
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(!out.status.success(), "{err}");

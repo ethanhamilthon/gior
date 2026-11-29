@@ -24,7 +24,6 @@ pub struct Config {
     #[serde(deserialize_with = "crate::names::model_map")]
     pub models: BTreeMap<String, ModelDef>,
     pub systems: Systems,
-    pub prompts: BTreeMap<String, String>,
     pub functions: BTreeMap<String, FunctionKind>,
     #[serde(deserialize_with = "crate::names::hook")]
     pub hook: BTreeMap<String, Vec<String>>,

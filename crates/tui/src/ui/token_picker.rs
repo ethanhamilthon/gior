@@ -36,9 +36,6 @@ impl App {
                 token.as_str(),
             ),
             Some('/') if !chars.as_str().contains('/') => (Kind::Command, chars.as_str()),
-            Some('#') if !self.session.config().prompts.is_empty() => {
-                (Kind::Prompt, chars.as_str())
-            }
             Some('@') => (Kind::File, chars.as_str()),
             _ => {
                 self.picker = None;
@@ -73,17 +70,6 @@ impl App {
                     items.push(item(format!("/{name}"), "", name.clone()));
                 }
                 items
-            }
-            Kind::Prompt => {
-                let config = self.session.config();
-                config
-                    .prompts
-                    .iter()
-                    .map(|(k, v)| {
-                        let detail = v.lines().next().unwrap_or("");
-                        item(format!("#{k}"), detail, k.clone())
-                    })
-                    .collect()
             }
             Kind::CommandArg(name) if name == "providers" => crate::ui::picker::PROVIDERS_ARGS
                 .iter()

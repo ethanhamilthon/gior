@@ -547,7 +547,10 @@ mod tests {
                     "pkg/tuse-plugin.json",
                     format!(r#"{{"name":"{name}","version":"{version}"}}"#),
                 ),
-                ("pkg/init.lua", "return { prompts = { p = 'ok' } }".into()),
+                (
+                    "pkg/init.lua",
+                    "return { commands = { p = function() end } }".into(),
+                ),
             ] {
                 let mut h = tar::Header::new_gnu();
                 h.set_size(body.len() as u64);

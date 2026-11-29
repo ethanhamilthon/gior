@@ -6,15 +6,15 @@ The TUI and [JSON mode](json.md) use the same session database and history.
 
 Tuse uses `~/.tuse` by default. Set `TUSE_HOME` to a non-empty path to use a different storage root for the database, session files, binary backups, and installed plugins. This does not change global config lookup.
 
-- `$TUSE_HOME/tuse.db` is SQLite (schema version `4`). It holds session metadata, history, usage totals, saved providers, and the default model and effort. The database is the source of truth for each reader, including the next model request.
+- `$TUSE_HOME/tuse.db` is SQLite (schema version `5`). It holds session metadata, the composer draft, history, usage totals, saved providers, and the default model and effort. The database is the source of truth for each reader, including the next model request.
 - `$TUSE_HOME/<id>/lock` is held while a session is open. A second process cannot open the same session at the same time.
 - `$TUSE_HOME/<id>/tasks/<task>.log` holds background task logs. `$TUSE_HOME/<id>/images/` holds images pasted into the TUI.
 - `$TUSE_HOME/plugins/` holds installed external plugins and `$TUSE_HOME/plugins.json` tracks recorded plugin sources.
 - `$TUSE_HOME/backups/` holds binary backups (`<version>-tuse-bin`) and the last successful update record for `tuse rollback`.
 
-Tuse saves a new session immediately, even if you never send a message. The first recorded user message—or replacing history via `session.set` with a `user` record—marks it as started. Only started sessions appear in `/resume` and `session.list`.
+Tuse saves a new session immediately, even if you never send a message. The first recorded user message—or replacing history via `session.set` with a `user` record—marks it as started. Started sessions and sessions with a nonempty draft appear in `/resume` and `session.list`.
 
-Schema initialization runs atomically inside an `IMMEDIATE` transaction: databases with version `1`–`3` preserve `providers` and `state` while recreating `sessions` and `history` at version `4` (no pre-v4 history migration or dual-shape reader is kept). Opening a database with a future schema version (`> 4`) fails with an incompatible-schema error without modifying any table.
+Schema initialization runs atomically inside an `IMMEDIATE` transaction: databases with version `1`–`3` preserve `providers` and `state` while recreating `sessions` and `history` (no pre-v4 history migration or dual-shape reader is kept). The v4 → v5 migration adds a draft column without changing existing history. Opening a database with a future schema version (`> 5`) fails with an incompatible-schema error without modifying any table.
 
 ## A turn
 
@@ -34,7 +34,7 @@ The first line of the first message becomes the session title (up to 80 characte
 
 ## Resume
 
-`tuse -r ID`, `tuse json -r ID`, TUI `/resume`, and Lua `session.resume(id)` reopen a session with its saved model, effort, context usage, and UI pins. For CLI `-r ID`, the saved folder is used if that still exists; TUI `/resume` and Lua `session.resume(id)` switch to started sessions in the current folder. Launch exclusion flags (`--no-global`, `--no-plugins`) persist across switches in the same process. The config is loaded in a fresh VM; globals, running tasks, and unanswered prompts are not restored. Tool calls left without a result after a crash get `[interrupted: no output]`.
+`tuse -r ID`, `tuse json -r ID`, TUI `/resume`, and Lua `session.resume(id)` reopen a session with its saved model, effort, context usage, draft, and UI pins. For CLI `-r ID`, the saved folder is used if that still exists; TUI `/resume` and Lua `session.resume(id)` switch to started sessions or sessions with a draft in the current folder. Launch exclusion flags (`--no-global`, `--no-plugins`) persist across switches in the same process. The config is loaded in a fresh VM; globals, running tasks, and unanswered prompts are not restored. Tool calls left without a result after a crash get `[interrupted: no output]`.
 
 `/new` and `/resume` prepare the next session before leaving the current one. If configuration or locking fails, you stay in the current session. The old VM runs `session_close`; the new one runs `config_load` and then `session_created` or `session_resumed`. On quit, Tuse runs `process_end` instead of `session_close`.
 

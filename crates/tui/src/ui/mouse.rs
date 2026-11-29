@@ -459,6 +459,7 @@ mod tests {
             output: Some("1".into()),
             code: Some(0),
             diffs: vec![],
+            images: vec![],
         });
         app.chat.push(Entry::Notice("event".into()));
         app.editor.insert("draft\n  first line\nlast line\n");

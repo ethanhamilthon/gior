@@ -36,7 +36,7 @@ fn documented_configs_load() {
             .unwrap_or_else(|e| panic!("{page}, Lua snippet {}: {e}", index + 1));
             if page == "docs/examples.md" && index == 0 {
                 let config = session.config();
-                assert!(config.prompts.contains_key("work:review"));
+                assert!(config.commands.contains("work:review"));
                 assert!(config.functions.contains_key("work.status"));
                 assert!(config.commands.contains("work:diff"));
                 let tuse_config::Systems::Named(systems) = &config.systems else {

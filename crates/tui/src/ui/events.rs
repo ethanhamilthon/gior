@@ -127,10 +127,11 @@ impl App {
     }
     pub fn handle_event(&mut self, e: Event) {
         match e {
+            Event::InputChanged => self.refresh_input(),
             Event::User { id, text, images } => {
                 if self.steering == Some(id) {
-                    self.editor.clear();
                     self.steering = None;
+                    self.clear_input();
                 }
                 self.chat.push(Entry::User { text, images });
                 self.scroll = 0;
@@ -203,6 +204,7 @@ impl App {
                             output: None,
                             code: None,
                             diffs: vec![],
+                            images: vec![],
                         });
                         pos
                     };
@@ -246,6 +248,7 @@ impl App {
                     output: None,
                     code: None,
                     diffs: vec![],
+                    images: vec![],
                 });
             }
             Event::ToolEnd {
@@ -253,18 +256,21 @@ impl App {
                 output,
                 code,
                 diffs,
+                images,
             } => {
                 let handed_off = code.is_none() && output.starts_with("[continued in background: ");
                 if let Some(Entry::Tool {
                     output: o,
                     code: c,
                     diffs: d,
+                    images: imgs,
                     ..
                 }) = self.chat.find_tool(&id)
                 {
                     *o = Some(output);
                     *c = code;
                     *d = diffs;
+                    *imgs = images;
                 } else if self.empty_tool.as_ref() == Some(&id) {
                     self.empty_tool = None;
                     self.chat.push(Entry::Tool {
@@ -273,6 +279,7 @@ impl App {
                         output: Some(output),
                         code,
                         diffs,
+                        images,
                     });
                 }
                 if handed_off {

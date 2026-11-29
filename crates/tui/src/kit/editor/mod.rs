@@ -1,4 +1,5 @@
 mod atoms;
+mod input;
 mod layout;
 
 pub use atoms::{Atom, AtomKind};
@@ -30,8 +31,6 @@ pub enum Edit {
     Up,
     Down,
     DeleteWord,
-    KillToStart,
-    KillToEnd,
     SelectAll,
     Anchor,
     Deselect,
@@ -55,7 +54,6 @@ pub struct View {
 }
 
 pub struct Refs {
-    pub prompts: Vec<String>,
     pub files: Vec<std::path::PathBuf>,
     pub images: Vec<(usize, std::path::PathBuf)>,
 }
@@ -78,8 +76,6 @@ impl Editor {
                 self.vertical(false, cols);
             }
             Edit::DeleteWord => self.delete_word(),
-            Edit::KillToStart => self.kill_to_start(),
-            Edit::KillToEnd => self.kill_to_end(),
             Edit::SelectAll => self.select_all(),
             Edit::Anchor => {
                 self.anchor.get_or_insert(self.cursor);
@@ -98,7 +94,6 @@ impl Editor {
 
     pub fn refs(&self) -> Refs {
         Refs {
-            prompts: self.prompts(),
             files: self.files(),
             images: self.images(),
         }
@@ -184,7 +179,10 @@ impl Editor {
 
     pub fn insert(&mut self, s: &str) {
         self.delete_selection();
-        for c in s.chars().filter(|c| *c != '\r' && atom_index(*c).is_none()) {
+        for c in s
+            .chars()
+            .filter(|c| (!c.is_control() || matches!(c, '\n' | '\t')) && atom_index(*c).is_none())
+        {
             self.buf.insert(self.cursor, c);
             self.cursor += 1;
         }
@@ -258,23 +256,6 @@ impl Editor {
         }
         let end = self.cursor;
         self.word_left();
-        self.buf.drain(self.cursor..end);
-    }
-
-    pub(super) fn kill_to_start(&mut self) {
-        if self.delete_selection() {
-            return;
-        }
-        let start = self.line_start();
-        self.buf.drain(start..self.cursor);
-        self.cursor = start;
-    }
-
-    pub(super) fn kill_to_end(&mut self) {
-        if self.delete_selection() {
-            return;
-        }
-        let end = self.line_end();
         self.buf.drain(self.cursor..end);
     }
 

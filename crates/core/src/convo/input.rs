@@ -7,7 +7,6 @@ pub const FILE_LIMIT: usize = 1024;
 
 #[derive(Debug, Default)]
 pub struct Refs {
-    pub prompts: Vec<(String, Option<String>, String)>,
     pub images: Vec<(usize, PathBuf)>,
     pub files: Vec<PathBuf>,
     pub strict: bool,
@@ -34,21 +33,6 @@ fn resolve(p: &Path, cwd: &Path) -> PathBuf {
 pub fn build(text: &str, refs: Refs) -> Result<UserInput, String> {
     let mut input = UserInput::text(text);
     let mut blocks: Vec<String> = vec![];
-    let mut seen: Vec<&str> = vec![];
-    for (name, arg, body) in &refs.prompts {
-        if !seen.contains(&name.as_str()) {
-            seen.push(name);
-            let arg = arg
-                .as_deref()
-                .map(|a| format!(" arg=\"{}\"", esc(a)))
-                .unwrap_or_default();
-            blocks.push(format!(
-                "<prompt name=\"{}\"{arg}>{}</prompt>",
-                esc(name),
-                body.trim_end()
-            ));
-        }
-    }
     let mut next_id = refs.images.iter().map(|(n, _)| *n).max().unwrap_or(0) + 1;
     let image = |input: &mut UserInput, id: usize, path: &Path, bytes: &[u8]| {
         let mime = crate::text::image_mime(path).unwrap_or("image/png");
@@ -171,24 +155,6 @@ mod tests {
         let p = dir.join(name);
         std::fs::write(&p, bytes).unwrap();
         p
-    }
-
-    #[test]
-    fn prompts_are_deduplicated_and_text_stays_clean() {
-        let refs = Refs {
-            prompts: vec![
-                ("a".into(), None, "one\nline  \n".into()),
-                ("b\"".into(), Some("x".into()), "two".into()),
-                ("a".into(), None, "again".into()),
-            ],
-            ..Refs::default()
-        };
-        let i = build("#a #b #a", refs).unwrap();
-        assert_eq!(i.text, "#a #b #a");
-        assert_eq!(
-            i.context,
-            "<prompt name=\"a\">one\nline</prompt>\n<prompt name=\"b&quot;\" arg=\"x\">two</prompt>"
-        );
     }
 
     #[test]

@@ -667,21 +667,30 @@ mod tests {
                 "s1/tuse-plugin.json",
                 r#"{"name":"stable","version":"1.0.0"}"#,
             ),
-            ("s1/init.lua", "return { prompts = { s = '1' } }"),
+            (
+                "s1/init.lua",
+                "return { commands = { s = function() end } }",
+            ),
         ]);
         let stable_v2 = tgz(&[
             (
                 "s2/tuse-plugin.json",
                 r#"{"name":"stable","version":"2.0.0"}"#,
             ),
-            ("s2/init.lua", "return { prompts = { s = '2' } }"),
+            (
+                "s2/init.lua",
+                "return { commands = { s = function() end } }",
+            ),
         ]);
         let churn_v1 = tgz(&[
             (
                 "c1/tuse-plugin.json",
                 r#"{"name":"churn","version":"1.0.0"}"#,
             ),
-            ("c1/init.lua", "return { prompts = { c = '1' } }"),
+            (
+                "c1/init.lua",
+                "return { commands = { c = function() end } }",
+            ),
             ("c1/extra.lua", "return 1"),
         ]);
         let churn_v2 = tgz(&[
@@ -689,7 +698,10 @@ mod tests {
                 "c2/tuse-plugin.json",
                 r#"{"name":"churn","version":"2.0.0"}"#,
             ),
-            ("c2/init.lua", "return { prompts = { c = '2' } }"),
+            (
+                "c2/init.lua",
+                "return { commands = { c = function() end } }",
+            ),
             ("c2/extra.lua", "return 2"),
         ]);
         let url = serve(vec![

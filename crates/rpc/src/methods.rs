@@ -67,9 +67,9 @@ pub fn initialize(s: &Session, p: &Value) -> Reply {
 
 fn submit(s: &Arc<Session>, p: &Value) -> Reply {
     let text = str_param(p, "text")?;
-    let prompts = s
-        .resolve_prompts(&str_list(p, "prompts")?, true)
-        .map_err(Fail::session)?;
+    if p.get("prompts").is_some() {
+        return Err(Fail::params("turn.submit no longer accepts prompts"));
+    }
     let (urls, paths): (Vec<String>, Vec<String>) = str_list(p, "images")?
         .into_iter()
         .partition(|f| f.starts_with("data:"));
@@ -77,7 +77,6 @@ fn submit(s: &Arc<Session>, p: &Value) -> Reply {
         return Err(Fail::session("images must be image data URLs"));
     }
     let refs = tuse_core::Refs {
-        prompts,
         images: (1..).zip(paths.into_iter().map(Into::into)).collect(),
         files: str_list(p, "files")?.into_iter().map(Into::into).collect(),
         cwd: s.cwd().to_path_buf(),

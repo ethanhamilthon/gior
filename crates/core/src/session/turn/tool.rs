@@ -134,6 +134,7 @@ impl Session {
         st.tool_handoff = None;
         self.set_activity(&mut st, crate::Activity::Idle);
         st.calls += 1;
+        let previews = out.images.iter().map(|s| s.as_str().into()).collect();
         self.record(
             &mut st,
             &[Record::Lua {
@@ -149,6 +150,7 @@ impl Session {
                 output: out.text,
                 code: out.code,
                 diffs: out.diffs,
+                images: previews,
             }],
         );
         if handed_off {

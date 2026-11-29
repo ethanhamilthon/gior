@@ -18,6 +18,8 @@ pub struct SessionSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -153,6 +155,7 @@ impl Session {
             home: tuse_config::tuse_home().display().to_string(),
             id: Some(meta.id.clone()),
             started: Some(meta.started),
+            input: Some(meta.input.clone()),
             created: Some(meta.created.clone()),
             title: (!title.is_empty()).then_some(title),
             model: (!model_full.is_empty()).then_some(model_full),

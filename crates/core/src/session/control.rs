@@ -106,6 +106,7 @@ impl Session {
                     output: output.clone(),
                     code: None,
                     diffs: vec![],
+                    images: vec![],
                 };
                 self.record(&mut st, &[r], [event]);
             }

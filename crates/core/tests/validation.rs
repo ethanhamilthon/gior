@@ -8,7 +8,7 @@ fn failed_reload_keeps_registered_code_and_config() {
     unsafe { std::env::set_var("TUSE_GLOBAL_CONFIG", &cfg) };
     std::fs::write(
         &cfg,
-        "return { work = { prompts = { ping = 'before' }, commands = { ping = function() end } } }",
+        "return { work = { commands = { ping = function() end } } }",
     )
     .unwrap();
     let s = Session::open(Options {
@@ -25,7 +25,7 @@ fn failed_reload_keeps_registered_code_and_config() {
         ("return { plugins = {} }", "plugins"),
         (
             "return { work = { prompts = { ping = function() end } } }",
-            "expected prompt text",
+            "unknown namespace field",
         ),
         (
             "return { work = { commands = { ping = { run = function() end } } } }",
@@ -45,7 +45,7 @@ fn failed_reload_keeps_registered_code_and_config() {
         std::fs::write(&cfg, body).unwrap();
         let err = s.reload().unwrap_err();
         assert!(err.contains(key), "{err}");
-        assert!(s.config().prompts.contains_key("work:ping"));
+        assert!(s.config().commands.contains("work:ping"));
     }
     assert!(s.run_command("work:ping", &["unused".into()]).is_err());
     s.close();

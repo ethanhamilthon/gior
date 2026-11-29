@@ -186,6 +186,7 @@ impl crate::Session {
 }
 #[derive(Default)]
 pub(crate) struct Update {
+    pub input: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,

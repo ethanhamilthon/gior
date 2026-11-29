@@ -51,6 +51,7 @@ pub fn fork(session: &Arc<Session>, index: usize) -> Result<(Arc<Session>, Strin
         id: id.clone(),
         title: format!("[fork] {}", source.title).trim_end().to_string(),
         created: crate::id::now(),
+        input: draft.replace('\\', "\\\\"),
         ..source
     };
     SessionDir::create_fork(&meta, &records)?;
@@ -73,7 +74,7 @@ pub(crate) fn check_resume(session: &Session, id: &str) -> Result<(), String> {
         return Err(format!("session {id} is already open"));
     }
     let meta = Meta::read(id)?.ok_or_else(|| format!("no session {id}"))?;
-    if !meta.started {
+    if !meta.started && meta.input.is_empty() {
         return Err(format!("session {id} has no messages"));
     }
     if meta.cwd != session.cwd.display().to_string() {

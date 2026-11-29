@@ -62,7 +62,7 @@ fn stable_archive(ver: &str) -> Vec<u8> {
 local extra = require("extra")
 assert(extra.ver == "{ver}", "stable init/extra mismatch: {ver} vs " .. tostring(extra.ver))
 return {{
-  prompts = {{ stable = "{ver}:" .. extra.ver }},
+  functions = {{ [("v" .. extra.ver:gsub("%.", "_"))] = function() end }},
   commands = {{
     stable_check = function()
         local lazy = require("lazy")
@@ -89,7 +89,7 @@ fn churn_archive(ver: &str) -> Vec<u8> {
 local extra = require("extra")
 assert(extra.ver == "{ver}", "churn init/extra mismatch: {ver} vs " .. tostring(extra.ver))
 return {{
-  prompts = {{ churn = "{ver}:" .. extra.ver }},
+  functions = {{ [("v" .. extra.ver:gsub("%.", "_"))] = function() end }},
 }}
 "#
     );
@@ -114,7 +114,7 @@ local t = require("tuse")
 local deleted = t.plugins.delete("selfmut")
 assert(deleted.name == "selfmut")
 local extra = require("extra")
-return { prompts = { selfmut = "1.0.0:" .. extra.ver } }
+return { functions = { [("v" .. extra.ver:gsub("%.", "_"))] = function() end } }
 "#,
         ),
         ("r/extra.lua", r#"return { ver = "1.0.0" }"#),
@@ -259,6 +259,14 @@ impl RpcProc {
     }
 }
 
+fn has_version_function(config: &Value, plugin: &str) -> bool {
+    config["functions"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| k.starts_with(&format!("{plugin}.v")))
+}
+
 fn plugin_version(cfg: &Value, name: &str) -> Option<String> {
     cfg["plugins"].as_array().and_then(|arr| {
         arr.iter()
@@ -279,22 +287,22 @@ fn assert_version_consistent(cfg: &Value, require_stable: bool) -> Option<String
     if let Some(ref ver) = stable_ver {
         assert!(matches!(ver.as_str(), "1.0.0" | "2.0.0"), "{cfg}");
         assert_eq!(
-            cfg["prompts"]["stable:stable"].as_str(),
-            Some(format!("{ver}:{ver}").as_str()),
-            "stable manifest vs prompt mismatch: {cfg}"
+            cfg["functions"][format!("stable.v{}", ver.replace('.', "_"))],
+            "custom",
+            "stable manifest vs function mismatch: {cfg}"
         );
     } else {
-        assert!(cfg["prompts"]["stable:stable"].is_null(), "{cfg}");
+        assert!(!has_version_function(cfg, "stable"), "{cfg}");
     }
     if let Some(ver) = plugin_version(cfg, "churn") {
         assert!(matches!(ver.as_str(), "1.0.0" | "2.0.0"), "{cfg}");
         assert_eq!(
-            cfg["prompts"]["churn:churn"].as_str(),
-            Some(format!("{ver}:{ver}").as_str()),
-            "churn manifest vs prompt mismatch: {cfg}"
+            cfg["functions"][format!("churn.v{}", ver.replace('.', "_"))],
+            "custom",
+            "churn manifest vs function mismatch: {cfg}"
         );
     } else {
-        assert!(cfg["prompts"]["churn:churn"].is_null(), "{cfg}");
+        assert!(!has_version_function(cfg, "churn"), "{cfg}");
     }
     stable_ver
 }
@@ -310,7 +318,7 @@ fn first_install_bootstrap_race_when_plugins_dir_and_lock_absent() {
     std::fs::create_dir_all(&proj).unwrap();
     std::fs::write(
         proj.join("tuse.lua"),
-        "return { work = { prompts = { w = '1' } } }\n",
+        "return { work = { functions = { w_1 = function() end } } }\n",
     )
     .unwrap();
 
@@ -411,7 +419,11 @@ fn cross_process_startup_and_full_reload_stay_version_consistent_under_mutations
     std::fs::create_dir_all(&fake_home).unwrap();
     std::fs::create_dir_all(&proj).unwrap();
     let cfg_path = proj.join("tuse.lua");
-    std::fs::write(&cfg_path, "return { work = { prompts = { w = 'v1' } } }\n").unwrap();
+    std::fs::write(
+        &cfg_path,
+        "return { work = { functions = { w_v1 = function() end } } }\n",
+    )
+    .unwrap();
 
     let mut admin = RpcProc::spawn(&proj, &fake_home, &tuse_home, &url, &["--no-plugins"]);
     let added = admin.call("plugins.add", json!({ "source": "acme/stable" }));
@@ -570,7 +582,11 @@ fn cross_process_startup_and_full_reload_stay_version_consistent_under_mutations
         "1.0.0:1.0.0:1.0.0"
     );
 
-    std::fs::write(&cfg_path, "return { work = { prompts = { w = 'v2' } } }\n").unwrap();
+    std::fs::write(
+        &cfg_path,
+        "return { work = { functions = { w_v2 = function() end } } }\n",
+    )
+    .unwrap();
     let scoped = reader.call("config.reload", json!({ "ns": "work" }));
     assert_eq!(scoped["error"]["code"], -32602, "{scoped}");
     assert_eq!(
@@ -616,7 +632,7 @@ fn cross_process_startup_and_full_reload_stay_version_consistent_under_mutations
 local t = require("tuse")
 assert(t.plugins.delete("churn").name == "churn")
 return {
-  work = { prompts = { w = "v3" } },
+  work = { functions = { w_v3 = function() end } },
 }
 "#,
     )
@@ -624,8 +640,8 @@ return {
     let sm_rel = reader.call("config.reload", json!({}));
     assert!(sm_rel["error"].is_null(), "{sm_rel}");
     let sm_cfg = reader.call("config.get", json!({}))["result"].clone();
-    assert_eq!(sm_cfg["prompts"]["selfmut:selfmut"], "1.0.0:1.0.0");
-    assert!(sm_cfg["prompts"]["churn:churn"].is_null(), "{sm_cfg}");
+    assert_eq!(sm_cfg["functions"]["selfmut.v1_0_0"], "custom");
+    assert!(!has_version_function(&sm_cfg, "churn"), "{sm_cfg}");
     assert_eq!(
         admin.call("plugins.list", json!({}))["result"]
             .as_array()
@@ -634,7 +650,11 @@ return {
         1
     );
 
-    std::fs::write(&cfg_path, "return { work = { prompts = { w = 'v4' } } }\n").unwrap();
+    std::fs::write(
+        &cfg_path,
+        "return { work = { functions = { w_v4 = function() end } } }\n",
+    )
+    .unwrap();
     assert!(reader.call("config.reload", json!({}))["error"].is_null());
 
     let broken = tuse_home.join("plugins/broken");
@@ -669,7 +689,7 @@ return {
         assert_version_consistent(&preserved, true).as_deref(),
         Some("2.0.0")
     );
-    assert_eq!(preserved["prompts"]["work:w"], "v4");
+    assert_eq!(preserved["functions"]["work.w_v4"], "custom");
 
     assert!(admin.call("config.reload", json!({}))["error"].is_null());
     let admin_list = admin.call("plugins.list", json!({}));

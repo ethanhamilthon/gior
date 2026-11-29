@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 impl App {
     pub fn key(&mut self, mut k: KeyEvent, page: usize) {
+        self.refresh_input();
         let page = page.max(1);
         if k.kind == KeyEventKind::Release {
             return;
@@ -21,7 +22,8 @@ impl App {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let primary = ctrl || k.modifiers.contains(KeyModifiers::SUPER);
-        if primary && k.code == KeyCode::Char('c') && self.copy_selection(false) {
+        if primary && k.code == KeyCode::Char('c') {
+            self.copy_selection(false);
             return;
         }
         self.selection = Default::default();
@@ -62,7 +64,7 @@ impl App {
         if self.panel_key(k.code, k.modifiers) {
             return;
         }
-        let before = self.steering.map(|_| self.editor.snapshot());
+        let before = Some(self.editor.snapshot());
         let cols = self.input_cols;
         let e = &mut self.editor;
         let moves = matches!(
@@ -77,7 +79,6 @@ impl App {
         if moves {
             e.apply(if shift { Edit::Anchor } else { Edit::Deselect }, cols);
         } else if matches!(k.code, KeyCode::Esc)
-            || (ctrl && k.code == KeyCode::Char('e'))
             || (alt && matches!(k.code, KeyCode::Char('b' | 'f')))
         {
             e.apply(Edit::Deselect, cols);
@@ -89,25 +90,13 @@ impl App {
             }
             KeyCode::Enter if shift || alt => e.insert("\n"),
             KeyCode::Char('j') if ctrl => e.insert("\n"),
-            KeyCode::Enter => self.submit(),
-            KeyCode::Char('c') if primary => {
-                if e.is_empty() {
-                    self.quit = true;
-                } else {
-                    e.clear();
-                }
-            }
-            KeyCode::Char('d') if ctrl && e.is_empty() => self.quit = true,
+            KeyCode::Enter => return self.submit(),
             KeyCode::Char('v') if ctrl || k.modifiers.contains(KeyModifiers::SUPER) => {
                 return self.paste_clipboard();
             }
             KeyCode::Char('x') if primary => {
                 self.copy_selection(true);
             }
-            KeyCode::Char('e') if ctrl => e.apply(Edit::End, cols),
-            KeyCode::Char('u') if ctrl => e.apply(Edit::KillToStart, cols),
-            KeyCode::Char('k') if ctrl => e.apply(Edit::KillToEnd, cols),
-            KeyCode::Char('w') if ctrl => e.apply(Edit::DeleteWord, cols),
             KeyCode::Left if ctrl || alt => e.apply(Edit::WordLeft, cols),
             KeyCode::Right if ctrl || alt => e.apply(Edit::WordRight, cols),
             KeyCode::Char('b') if alt => e.apply(Edit::WordLeft, cols),
@@ -116,19 +105,20 @@ impl App {
             KeyCode::Right => e.apply(Edit::Right, cols),
             KeyCode::Home => e.apply(Edit::Home, cols),
             KeyCode::End => e.apply(Edit::End, cols),
-            KeyCode::Backspace if alt || ctrl => e.apply(Edit::DeleteWord, cols),
+            KeyCode::Backspace if ctrl => {}
+            KeyCode::Backspace if alt => e.apply(Edit::DeleteWord, cols),
             KeyCode::Backspace => e.apply(Edit::Backspace, cols),
             KeyCode::Delete => e.apply(Edit::Delete, cols),
             KeyCode::Up => e.apply(Edit::Up, cols),
             KeyCode::Down => e.apply(Edit::Down, cols),
             KeyCode::Tab => {}
-            KeyCode::Char(c) => e.insert(&c.to_string()),
+            KeyCode::Char(c) if !primary => e.insert(&c.to_string()),
             _ => {}
         }
         self.finish_edit(before);
     }
 
-    fn copy_selection(&mut self, cut: bool) -> bool {
+    fn copy_selection(&mut self, cut: bool) {
         let text = if !cut && let Some(message) = self.selection.message {
             message.text(&self.chat_hits)
         } else if !self.input_disabled() && !self.secret_input() {
@@ -136,9 +126,7 @@ impl App {
         } else {
             None
         };
-        let Some(text) = text else {
-            return false;
-        };
+        let Some(text) = text else { return };
         match crate::kit::clipboard::write(&text) {
             Ok(()) => {
                 if cut {
@@ -151,7 +139,6 @@ impl App {
             }
             Err(e) => self.error(e),
         }
-        true
     }
     fn question_key(&mut self, code: KeyCode, modified: bool) -> bool {
         let Some(q) = &mut self.question else {
@@ -281,7 +268,7 @@ fn edits_text(k: KeyEvent) -> bool {
         .modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER);
     match k.code {
-        KeyCode::Char(c) => !primary || matches!(c, 'a' | 'e' | 'u' | 'k' | 'w' | 'v' | 'x'),
+        KeyCode::Char(c) => !primary || matches!(c, 'v' | 'x'),
         KeyCode::Backspace
         | KeyCode::Delete
         | KeyCode::Left
@@ -394,6 +381,61 @@ mod tests {
     }
 
     #[test]
+    fn draft_ignores_picker_queries_and_restores_whole_attachment_tokens() {
+        let mut app = crate::ui::app::test_app("draft-tokens");
+        std::fs::write(app.cwd.join("notes.txt"), "notes").unwrap();
+        std::fs::write(app.cwd.join("figure.png"), "png").unwrap();
+        let rx = app.session.subscribe();
+        let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), 10);
+        app.paste("draft ");
+        assert_eq!(app.session.input(), "draft ");
+        assert_eq!(
+            rx.try_iter()
+                .filter(|e| matches!(e, Event::InputChanged))
+                .count(),
+            1
+        );
+        for c in "/config".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.session.input(), "draft ");
+        assert!(!rx.try_iter().any(|e| matches!(e, Event::InputChanged)));
+        press(&mut app, KeyCode::Esc);
+        for c in "@note".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.session.input(), "draft ");
+        assert!(!rx.try_iter().any(|e| matches!(e, Event::InputChanged)));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.session.input(), r"draft \file{notes.txt} ");
+        assert_eq!(
+            rx.try_iter()
+                .filter(|e| matches!(e, Event::InputChanged))
+                .count(),
+            1
+        );
+        for c in "@fig".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        let expected = r"draft \file{notes.txt} \image{figure.png} ";
+        assert_eq!(app.session.input(), expected);
+        let id = app.session.id.clone();
+        assert!(
+            tuse_core::Meta::list(&app.cwd)
+                .iter()
+                .any(|m| m.id == id && !m.started)
+        );
+        app.switch(None);
+        assert_eq!(app.editor.text(), "");
+        app.switch(Some(id));
+        assert_eq!(app.editor.input(), expected);
+        assert_eq!(app.editor.text(), "draft @notes.txt [Image #1] ");
+        crate::ui::app::cleanup(app);
+    }
+
+    #[test]
     fn at_picks_files_by_absolute_path() {
         let mut app = crate::ui::app::test_app("abs-at");
         let outside = std::env::temp_dir().join(format!("tuse-abs-at-{}", std::process::id()));
@@ -487,6 +529,15 @@ mod tests {
         assert!(!session.withdraw_input(waiting));
         assert!(session.withdraw_input(other));
         assert!(session.busy());
+        for (key, mods) in [
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+            (KeyCode::Char('c'), KeyModifiers::SUPER),
+            (KeyCode::Char('d'), KeyModifiers::CONTROL),
+        ] {
+            app.key(KeyEvent::new(key, mods), 10);
+            assert!(session.busy() && !app.quit);
+            assert_eq!(app.editor.text(), "waiting!");
+        }
 
         press(&mut app, KeyCode::Enter);
         let edited = app.steering.unwrap();
@@ -525,10 +576,42 @@ mod tests {
             press(&mut app, KeyCode::Char('x'), primary);
             assert!(app.editor.is_empty());
             crate::kit::clipboard::TEST_TEXT.with(|s| assert_eq!(&*s.borrow(), "alpha beta"));
-            app.paste("clear");
+            app.paste("keep draft");
+            press(&mut app, KeyCode::Char('c'), primary);
+            assert_eq!(app.editor.text(), "keep draft");
+            assert_eq!(app.session.input(), "keep draft");
+            press(&mut app, KeyCode::Char('a'), primary);
+            assert_eq!(app.editor.selected_text().as_deref(), Some("keep draft"));
+            press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
             press(&mut app, KeyCode::Char('c'), primary);
             assert!(app.editor.is_empty() && !app.quit);
         }
+        crate::ui::app::cleanup(app);
+    }
+
+    #[test]
+    fn removed_control_shortcuts_do_not_mutate_the_draft_or_quit() {
+        let mut app = crate::ui::app::test_app("removed-keys");
+        app.paste("alpha beta");
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), 10);
+        let cursor = app.editor.cursor();
+        for key in [
+            KeyCode::Char('e'),
+            KeyCode::Char('d'),
+            KeyCode::Char('w'),
+            KeyCode::Char('u'),
+            KeyCode::Char('k'),
+            KeyCode::Backspace,
+        ] {
+            app.key(KeyEvent::new(key, KeyModifiers::CONTROL), 10);
+            assert_eq!(app.editor.cursor(), cursor, "{key:?}");
+            assert_eq!(app.editor.text(), "alpha beta", "{key:?}");
+            assert!(!app.quit, "{key:?}");
+        }
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL), 10);
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE), 10);
+        app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), 10);
+        assert!(app.editor.is_empty() && !app.quit);
         crate::ui::app::cleanup(app);
     }
 

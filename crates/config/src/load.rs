@@ -51,7 +51,6 @@ mod tests {
         let c = from_value(
             json!({"ui": {"lines": {"tool": 7}, "picker": "top", "theme": {"accent": "blue", "markdown": {"heading": "green"}}},
                 "open": true,
-                "prompts": {"a": "x"},
                 "systems": {"main": "hi"}, "hook": {"user_message": ["ns"]}}),
             "t",
         )
@@ -65,7 +64,7 @@ mod tests {
         assert_eq!(c.ui.picker, crate::PickerPlacement::Top);
         assert_eq!(c.hook["user_message"], ["ns"]);
         assert!(c.open);
-        assert_eq!(c.prompts["a"], "x");
+        assert!(from_value(json!({"prompts": {"a": "x"}}), "t").is_err());
         assert!(from_value(json!({"history": {"hide": ["hooks"]}}), "t").is_err());
         assert!(from_value(json!("x"), "t").is_err());
         assert!(from_value(json!({"unknown_key": 1}), "t").is_err());
