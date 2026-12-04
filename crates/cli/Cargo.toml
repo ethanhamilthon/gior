@@ -2,23 +2,10 @@
 name = "tuse"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-
-[[bin]]
-name = "tuse"
-path = "src/main.rs"
 
 [dependencies]
-tuse-config.workspace = true
 tuse-core.workspace = true
 tuse-tui.workspace = true
-tuse-rpc.workspace = true
-ureq.workspace = true
-serde.workspace = true
+anyhow.workspace = true
 serde_json.workspace = true
-signal-hook = "0.3"
-sha2 = "0.10"
-flate2.workspace = true
-tar.workspace = true
+tokio.workspace = true

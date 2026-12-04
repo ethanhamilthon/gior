@@ -1,9 +1,0 @@
-pub(crate) mod clipboard;
-pub(crate) mod editor;
-pub(crate) mod entry;
-pub(crate) mod files;
-pub(crate) mod links;
-pub(crate) mod rich;
-pub(crate) mod selection;
-pub(crate) mod style;
-pub(crate) mod text;

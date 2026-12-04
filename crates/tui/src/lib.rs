@@ -1,241 +1,135 @@
-mod frame;
-mod kit;
-mod ui;
+//! Tuse TUI: an inline terminal client. It sends `Request`s to the core and
+//! renders the `Event`s it receives; it holds no agent logic.
 
+use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event as TermEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
-use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use crossterm::{cursor::SetCursorStyle, execute};
-use std::io::{BufWriter, Write, stdout};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tuse_core::Session;
+use crossterm::execute;
+use crossterm::terminal;
+use live::Live;
+use std::io::stdout;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tuse_core::types::{Command, Complete, Event, Provider, Request, ToolCall};
+use widget::Editor;
 
-pub fn run(session: Arc<Session>) -> std::io::Result<String> {
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    for sig in [
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGHUP,
-    ] {
-        signal_hook::flag::register(sig, stop.clone())?;
-    }
-    let _guard = RestoreGuard;
-    setup()?;
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore();
-        prev(info);
-    }));
-    let dog = frame::watchdog::Watchdog::start(session.clone(), stop.clone());
-    main_loop(session, &stop, &dog)
-}
-
-struct RestoreGuard;
-
-impl Drop for RestoreGuard {
-    fn drop(&mut self) {
-        restore();
-    }
-}
-
-fn setup() -> std::io::Result<()> {
-    terminal::enable_raw_mode()?;
-    enter_modes(&mut stdout())
-}
-
-fn enter_modes(out: &mut impl Write) -> std::io::Result<()> {
-    execute!(
-        out,
-        EnterAlternateScreen,
-        terminal::DisableLineWrap,
-        EnableBracketedPaste,
-        EnableMouseCapture,
-        SetCursorStyle::SteadyBar
-    )?;
-    let _ = execute!(
-        out,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    );
-    out.flush()
-}
-
-fn restore() {
-    leave_modes(&mut stdout());
-    let _ = terminal::disable_raw_mode();
-}
-
-fn leave_modes(out: &mut impl Write) {
-    let _ = execute!(
-        out,
-        PopKeyboardEnhancementFlags,
-        DisableMouseCapture,
-        DisableBracketedPaste,
-        SetCursorStyle::DefaultUserShape,
-        terminal::EnableLineWrap,
-        LeaveAlternateScreen,
-        crossterm::cursor::Show
-    );
-}
-
-struct TerminalInput {
-    stop: Arc<std::sync::atomic::AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
-    events: std::sync::mpsc::Receiver<std::io::Result<TermEvent>>,
-}
-
-impl TerminalInput {
-    fn start(wake: std::sync::mpsc::SyncSender<()>) -> std::io::Result<Self> {
-        use std::sync::atomic::Ordering::Relaxed;
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let done = stop.clone();
-        let (tx, events) = std::sync::mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("tuse-input".into())
-            .spawn(move || {
-                while !done.load(Relaxed) {
-                    let next = match event::poll(Duration::from_millis(50)) {
-                        Ok(false) => continue,
-                        Ok(true) => event::read(),
-                        Err(e) => Err(e),
-                    };
-                    let failed = next.is_err();
-                    let sent = tx.send(next).is_ok();
-                    let _ = wake.try_send(());
-                    if failed || !sent {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            stop,
-            worker: Some(worker),
-            events,
-        })
-    }
-}
-
-impl Drop for TerminalInput {
-    fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn main_loop(
-    session: Arc<Session>,
-    stop: &std::sync::atomic::AtomicBool,
-    dog: &frame::watchdog::Watchdog,
-) -> std::io::Result<String> {
-    let (wake, wake_rx) = std::sync::mpsc::sync_channel(1);
-    let input = TerminalInput::start(wake.clone())?;
-    let mut app = ui::app::App::with_wake(session, Some(wake));
-    let mut out = BufWriter::with_capacity(1 << 16, stdout());
-    let mut renderer = frame::draw::Renderer::new();
-    let (mut w, mut h) = terminal::size()?;
-    let mut dirty = true;
-    let mut immediate = true;
-    let mut last_tick = Instant::now();
-    let mut last_draw = Instant::now();
-    loop {
-        dog.set_session(&app.session());
-        let pumped = app.pump(&mut last_tick);
-        dirty |= pumped.dirty;
-        immediate |= pumped.immediate;
-        if dirty
-            && (immediate || last_draw.elapsed() >= Duration::from_millis(kit::style::FRAME_MS))
-        {
-            renderer.draw(&mut app, &mut out, w, h)?;
-            dirty = false;
-            immediate = false;
-            last_draw = Instant::now();
-        }
-        if app.wants_quit() || stop.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
-        }
-        let Ok(next) = input.events.try_recv() else {
-            if !pumped.more {
-                let _ = wake_rx.recv_timeout(redraw_wait(dirty, last_draw, last_tick, &app));
-            }
-            continue;
-        };
-        let page = app.page_rows.saturating_sub(1).max(1);
-        let changed = match next? {
-            TermEvent::Key(k) => {
-                app.key(k, page);
-                true
-            }
-            TermEvent::Paste(s) => {
-                app.paste(&s);
-                true
-            }
-            TermEvent::Mouse(m) => app.mouse(m),
-            TermEvent::Resize(nw, nh) => {
-                w = nw;
-                h = nh;
-                true
-            }
-            _ => false,
-        };
-        if changed {
-            dirty = true;
-            immediate = true;
-        }
-    }
-    let _ = renderer.clear_images(&mut out);
-    drop(input);
-    let session = app.session();
-    let id = app.finish();
-    if !dog.claim_close() {
-        loop {
-            std::thread::park();
-        }
-    }
-    session.close();
-    Ok(id)
-}
-fn redraw_wait(
-    dirty: bool,
-    last_draw: Instant,
-    last_tick: Instant,
-    app: &ui::app::App,
-) -> Duration {
-    let mut wait = Duration::from_millis(250);
-    if dirty {
-        wait = wait
-            .min(Duration::from_millis(kit::style::FRAME_MS).saturating_sub(last_draw.elapsed()));
-    }
-    if app.session.busy() || app.tasks_shown > 0 {
-        wait = wait.min(Duration::from_millis(100).saturating_sub(last_tick.elapsed()));
-    }
-    if !app.retry_notice_active()
-        && let Some((_, since)) = &app.flash
-    {
-        wait =
-            wait.min(Duration::from_secs(kit::style::FLASH_SECS).saturating_sub(since.elapsed()));
-    }
-    wait
-}
+mod app;
+mod block;
+mod choose;
+mod clip;
+mod commands;
+mod comp;
+mod config;
+mod context;
+mod draft;
+mod draw;
+mod files;
+mod form;
+mod handle;
+mod input;
+mod live;
+mod lua;
+mod md;
+mod modal;
+mod modal_key;
+mod notes;
+mod pickers;
+mod prefix;
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod prompt_tests;
+mod questions;
+mod render;
+mod spawn;
+mod theme;
+mod widget;
 
-    #[test]
-    fn the_terminal_does_not_wrap_while_the_ui_runs() {
-        let mut entered = vec![];
-        enter_modes(&mut entered).unwrap();
-        let mut left = vec![];
-        leave_modes(&mut left);
-        let (entered, left) = (
-            String::from_utf8_lossy(&entered),
-            String::from_utf8_lossy(&left),
-        );
-        assert!(entered.contains("\x1b[?7l") && !entered.contains("\x1b[?7h"));
-        assert!(left.contains("\x1b[?7h"));
+struct Tui {
+    tx: UnboundedSender<Request>,
+    input: Editor,
+    reported: String,
+    width: usize,
+    height: usize,
+    busy: bool,
+    quit: bool, // `t.command.quit()` was called
+    /// Pinned `t.render` blocks, drawn above the prompt.
+    pins: Vec<notes::Pin>,
+    usage: tuse_core::types::Usage,
+    last_context: Option<i64>,
+    model: [String; 3],
+    next_id: u64,
+    requests: std::collections::HashMap<u64, (String, String)>,
+    started: bool,
+    live: Option<Live>,
+    pending: Vec<ToolCall>,
+    commands: Vec<Command>,
+    /// Completes as of the last `#`, to send `#name` tokens in raw form.
+    completes: Vec<Complete>,
+    /// Providers as of the last `/providers`, for its menu.
+    providers: Vec<Provider>,
+    /// A picker or an ask, shown instead of the prompt editor while open.
+    modal: Option<modal::Modal>,
+    printed: Vec<String>,
+    cursor_row: u16,
+    /// Rows the live area took in the last frame.
+    rows: usize,
+    frame: usize,
+}
+
+pub async fn run(
+    tx: UnboundedSender<Request>,
+    mut rx: UnboundedReceiver<Event>,
+) -> anyhow::Result<()> {
+    let (w, h) = terminal::size()?;
+    let mut tui = Tui::new(tx, w as usize, h as usize);
+    terminal::enable_raw_mode()?;
+    // Kitty keyboard protocol (where supported) lets us tell Shift+Enter from Enter.
+    let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
+    if kitty {
+        let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+        execute!(stdout(), PushKeyboardEnhancementFlags(flags))?;
+    }
+    execute!(stdout(), SetCursorStyle::BlinkingBar, EnableBracketedPaste)?;
+    let res = tui.run(&mut rx).await;
+    execute!(
+        stdout(),
+        SetCursorStyle::DefaultUserShape,
+        DisableBracketedPaste
+    )?;
+    if kitty {
+        execute!(stdout(), PopKeyboardEnhancementFlags)?;
+    }
+    terminal::disable_raw_mode()?;
+    res
+}
+
+impl Tui {
+    fn new(tx: UnboundedSender<Request>, width: usize, height: usize) -> Self {
+        Self {
+            tx,
+            input: Editor::default(),
+            reported: String::new(),
+            width,
+            height,
+            busy: false,
+            quit: false,
+            pins: vec![],
+            usage: Default::default(),
+            last_context: None,
+            model: Default::default(),
+            next_id: 0,
+            requests: Default::default(),
+            started: false,
+            live: None,
+            pending: vec![],
+            commands: vec![],
+            completes: vec![],
+            providers: vec![],
+            modal: None,
+            printed: vec![],
+            cursor_row: 0,
+            rows: 0,
+            frame: 0,
+        }
     }
 }

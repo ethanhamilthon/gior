@@ -1,90 +1,59 @@
-pub struct Args {
-    positional: Vec<String>,
-    flags: Vec<(String, Option<String>)>,
+//! Parse the transport subcommand and startup options.
+
+use anyhow::{Context, Result, bail};
+use tuse_core::config::CoreOptions;
+
+pub const USAGE: &str = "usage: tuse [rpc] [--mode NAME] [--db PATH] [--config PATH] [--load PATH]
+       tuse update | --version | --help
+
+rpc selects JSON-RPC over stdio. --mode only changes the Lua profile.";
+
+pub enum Cmd {
+    Version,
+    Help,
+    Update,
+    Run { args: CoreOptions, headless: bool },
 }
 
-impl Args {
-    pub fn parse(raw: &[String], valued: &[&str], plain: &[&str]) -> Result<Args, String> {
-        let mut a = Args {
-            positional: vec![],
-            flags: vec![],
-        };
-        let is_known_flag = |tok: &str| {
-            let name = tok.split_once('=').map_or(tok, |(n, _)| n);
-            matches!(name, "-h" | "--help") || valued.contains(&name) || plain.contains(&name)
-        };
-        let mut it = raw.iter();
-        while let Some(s) = it.next() {
-            if s == "--" {
-                a.positional.extend(it.by_ref().cloned());
-                break;
-            }
-            if s.starts_with('-') && s.len() > 1 && s != "-" {
-                let (name, inline) = match s.split_once('=') {
-                    Some((n, v)) => (n.to_string(), Some(v.to_string())),
-                    None => (s.clone(), None),
-                };
-                let value = if valued.contains(&name.as_str()) {
-                    match inline {
-                        Some(v) => Some(v),
-                        None => Some(
-                            it.next()
-                                .filter(|v| !is_known_flag(v))
-                                .cloned()
-                                .ok_or(format!("{name} needs a value"))?,
-                        ),
-                    }
-                } else if plain.contains(&name.as_str()) {
-                    if inline.is_some() {
-                        return Err(format!("{name} does not take a value"));
-                    }
-                    None
-                } else {
-                    inline
-                };
-                a.flags.push((name, value));
-            } else {
-                a.positional.push(s.clone());
-            }
+pub fn parse(argv: impl IntoIterator<Item = String>) -> Result<Cmd> {
+    let mut args = CoreOptions::default();
+    let mut mode = None;
+    let mut load = None;
+    let mut it = argv.into_iter().peekable();
+    if it.peek().is_some_and(|a| a == "update") {
+        return Ok(Cmd::Update);
+    }
+    let headless = it.next_if(|a| a == "rpc").is_some();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--version" | "-V" | "version" => return Ok(Cmd::Version),
+            "--help" | "-h" | "help" => return Ok(Cmd::Help),
+            _ => {}
         }
-        Ok(a)
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_string(), Some(v.to_string())),
+            None => (arg, None),
+        };
+        let slot = match flag.as_str() {
+            "--load" => &mut load,
+            "--mode" => &mut mode,
+            "--db" => &mut args.db,
+            "--config" => &mut args.config,
+            _ => bail!("unknown argument {flag:?} (see tuse --help)"),
+        };
+        let Some(value) = inline.or_else(|| it.next()) else {
+            bail!("{flag} needs a value (see tuse --help)");
+        };
+        anyhow::ensure!(!value.is_empty(), "{flag} needs a value");
+        *slot = Some(value);
     }
-
-    pub fn opt_arg(&self, i: usize) -> Option<&str> {
-        self.positional.get(i).map(String::as_str)
-    }
-
-    pub fn expect_args(&self, n: usize) -> Result<(), String> {
-        self.expect_args_range(n, n)
-    }
-
-    pub fn expect_args_range(&self, min: usize, max: usize) -> Result<(), String> {
-        let len = self.positional.len();
-        if (min..=max).contains(&len) {
-            return Ok(());
-        }
-        Err(match self.positional.get(max) {
-            Some(p) => format!("unexpected argument `{p}`"),
-            None => "missing argument".into(),
-        })
-    }
-
-    pub fn value(&self, names: &[&str]) -> Option<String> {
-        self.flags
-            .iter()
-            .rev()
-            .find(|(n, _)| names.contains(&n.as_str()))
-            .and_then(|(_, v)| v.clone())
-    }
-
-    pub fn has(&self, names: &[&str]) -> bool {
-        self.flags.iter().any(|(n, _)| names.contains(&n.as_str()))
-    }
-
-    pub fn unknown(&self, known: &[&str]) -> Option<String> {
-        self.flags
-            .iter()
-            .find(|(n, _)| !known.contains(&n.as_str()))
-            .map(|(n, _)| n.clone())
-    }
+    args.mode = mode.unwrap_or_else(|| if headless { "headless" } else { "tui" }.into());
+    args.load = load
+        .map(|p| std::fs::read_to_string(&p).with_context(|| format!("--load {p}")))
+        .transpose()?;
+    Ok(Cmd::Run { args, headless })
 }
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod tests;

@@ -1,163 +1,94 @@
-use super::fail;
-use ignore::WalkBuilder;
-use ignore::overrides::OverrideBuilder;
-use regex::RegexBuilder;
-use std::io::{BufRead, BufReader};
-use std::path::Path;
+//! `fs.grep`: regex search over files, respecting `.gitignore`, with globs and context lines.
 
-const DEFAULT_LIMIT: usize = 100;
-const LINE_CHARS: usize = 300;
+use super::{err, opt};
+use mlua::{Lua, Table, Value};
 
-pub struct Opts {
-    pub paths: Vec<String>,
-    pub glob: Option<String>,
-    pub ignore_case: bool,
-    pub literal: bool,
-    pub context: usize,
-    pub limit: Option<usize>,
+fn strings(v: Value, what: &str) -> mlua::Result<Vec<String>> {
+    match v {
+        Value::Nil => Ok(vec![]),
+        Value::String(s) => Ok(vec![s.to_str()?.to_string()]),
+        Value::Table(t) => t.sequence_values::<String>().collect(),
+        _ => Err(err(format!("{what} must be a string or a list of strings"))),
+    }
 }
 
-pub fn run(
-    pattern: &str,
-    o: Opts,
-    cwd: &Path,
-    stopped: &dyn Fn() -> bool,
-) -> Result<String, String> {
-    let roots: Vec<_> = if o.paths.is_empty() {
-        vec![tuse_config::resolve_path(".", cwd)]
+pub(super) fn grep(_: &Lua, (pattern, o): (String, Option<Table>)) -> mlua::Result<String> {
+    let paths = strings(opt(&o, "path", Value::Nil)?, "path")?;
+    let paths = if paths.is_empty() {
+        vec![".".to_string()]
     } else {
-        o.paths
-            .iter()
-            .map(|p| tuse_config::resolve_path(p, cwd))
-            .collect()
+        paths
     };
-    let (glob, ignore_case, context) = (o.glob, o.ignore_case, o.context);
-    let limit = o.limit.unwrap_or(DEFAULT_LIMIT).max(1);
-    let pat = if o.literal {
-        std::borrow::Cow::Owned(regex::escape(pattern))
+    let globs = strings(opt(&o, "glob", Value::Nil)?, "glob")?;
+    let literal = opt(&o, "literal", false)?;
+    let context = opt(&o, "context", 0usize)?;
+    let limit = opt(&o, "limit", 100usize)?;
+    let pat = if literal {
+        regex::escape(&pattern)
     } else {
-        std::borrow::Cow::Borrowed(pattern)
+        pattern
     };
-    let re = RegexBuilder::new(&pat)
-        .case_insensitive(ignore_case)
+    let re = regex::RegexBuilder::new(&pat)
+        .case_insensitive(opt(&o, "ignore_case", false)?)
         .build()
-        .map_err(|e| fail(format!("bad pattern: {e}")))?;
-    for root in &roots {
-        if !root.exists() {
-            return Err(fail(format!("{}: no such file or folder", root.display())));
+        .map_err(|e| err(e.to_string()))?;
+
+    let mut walk = ignore::WalkBuilder::new(&paths[0]);
+    for p in &paths[1..] {
+        walk.add(p);
+    }
+    if !globs.is_empty() {
+        let mut ov = ignore::overrides::OverrideBuilder::new(".");
+        for g in &globs {
+            ov.add(g).map_err(|e| err(e.to_string()))?;
         }
+        walk.overrides(ov.build().map_err(|e| err(e.to_string()))?);
     }
-    let mut walk = WalkBuilder::new(&roots[0]);
-    for root in &roots[1..] {
-        walk.add(root);
-    }
-    walk.hidden(false).filter_entry(|e| e.file_name() != ".git");
-    if let Some(g) = glob {
-        let base = if roots.len() == 1 { &roots[0] } else { cwd };
-        let mut o = OverrideBuilder::new(base);
-        o.add(&g).map_err(|e| fail(format!("bad glob: {e}")))?;
-        walk.overrides(o.build().map_err(|e| fail(e.to_string()))?);
-    }
-    let (mut out, mut found, mut cut) = (Vec::new(), 0usize, false);
-    'files: for entry in walk.build().flatten() {
-        if stopped() {
-            return Err(fail("grep was stopped"));
-        }
+    walk.sort_by_file_path(|a, b| a.cmp(b));
+
+    let mut out: Vec<String> = vec![];
+    let mut found = 0;
+    'files: for entry in walk.build() {
+        let Ok(entry) = entry else { continue };
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
-        let Ok(file) = std::fs::File::open(entry.path()) else {
+        let path = entry.path();
+        let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
-        let mut reader = BufReader::new(file);
-        if reader
-            .fill_buf()
-            .is_ok_and(|b| b.iter().take(8192).any(|&c| c == 0))
-        {
-            continue;
-        }
-        let lines: Vec<String> = reader
-            .split(b'\n')
-            .map_while(Result::ok)
-            .map(|l| {
-                String::from_utf8_lossy(&l)
-                    .trim_end_matches('\r')
-                    .to_string()
-            })
-            .collect();
-        let name = entry.path().strip_prefix(cwd).unwrap_or(entry.path());
-        let mut last_shown = 0usize;
+        let name = path
+            .strip_prefix("./")
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut last: Option<usize> = None; // last printed line index
         for (i, line) in lines.iter().enumerate() {
             if !re.is_match(line) {
                 continue;
             }
             if found == limit {
-                cut = true;
+                out.push(format!("[limit of {limit} matches reached]"));
                 break 'files;
             }
             found += 1;
-            let (from, to) = (
-                i.saturating_sub(context),
-                (i + context + 1).min(lines.len()),
-            );
-            if last_shown > 0 && from + 1 > last_shown + 1 && context > 0 {
-                out.push("--".to_string());
+            let from = i.saturating_sub(context).max(last.map_or(0, |l| l + 1));
+            if context > 0 && last.is_some_and(|l| from > l + 1) {
+                out.push("--".into());
             }
-            for (j, l) in lines.iter().enumerate().take(to).skip(from.max(last_shown)) {
-                let sep = if j == i { ':' } else { '-' };
-                out.push(format!("{}:{}{sep} {}", name.display(), j + 1, clip(l)));
+            for (j, l) in lines.iter().enumerate().take(i + context + 1).skip(from) {
+                let sep = if re.is_match(l) || j == i { ':' } else { '-' };
+                out.push(format!("{name}{sep}{}{sep} {l}", j + 1));
             }
-            last_shown = to;
+            last = Some((i + context).min(lines.len() - 1));
+        }
+        if context > 0 && last.is_some() {
+            out.push("--".into());
         }
     }
-    if out.is_empty() {
-        return Ok("[no matches]".into());
-    }
-    if cut {
-        out.push(format!(
-            "[stopped at {limit} matches; narrow the pattern or raise limit]"
-        ));
+    if out.last().is_some_and(|l| l == "--") {
+        out.pop();
     }
     Ok(out.join("\n"))
-}
-
-fn clip(l: &str) -> String {
-    match l.char_indices().nth(LINE_CHARS) {
-        Some((i, _)) => format!("{}…", &l[..i]),
-        None => l.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn searches_multiple_paths_and_literal_patterns() {
-        let dir = std::env::temp_dir().join(format!("tuse-grep-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("a")).unwrap();
-        std::fs::create_dir_all(dir.join("b")).unwrap();
-        std::fs::create_dir_all(dir.join("c")).unwrap();
-        std::fs::write(dir.join("a/one.txt"), "val[0]+(x)\n").unwrap();
-        std::fs::write(dir.join("b/two.txt"), "VAL[0]+(x)\n").unwrap();
-        std::fs::write(dir.join("c/skip.txt"), "val[0]+(x)\n").unwrap();
-        let out = run(
-            "val[0]+(x)",
-            Opts {
-                paths: vec!["a".into(), "b".into()],
-                glob: None,
-                ignore_case: true,
-                literal: true,
-                context: 0,
-                limit: None,
-            },
-            &dir,
-            &|| false,
-        )
-        .unwrap();
-        assert!(out.contains("a/one.txt:1: val[0]+(x)"), "{out}");
-        assert!(out.contains("b/two.txt:1: VAL[0]+(x)"), "{out}");
-        assert!(!out.contains("c/skip.txt"), "{out}");
-        std::fs::remove_dir_all(dir).ok();
-    }
 }

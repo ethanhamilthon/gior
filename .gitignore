@@ -1,9 +1,4 @@
-target/
-.DS_Store
-TUSE-*.md
-/tuse.yaml
-/systems.yaml
-/herdr.yaml
-
-TODO-*.md
-*.html
+/target
+.env
+.dev/
+dev.db
