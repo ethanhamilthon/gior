@@ -1,0 +1,82 @@
+name: CI and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+      - run: uv run --locked --all-packages python -m unittest discover -v
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+      - name: Build and smoke-test distributions
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then args=(--tag "$GITHUB_REF_NAME"); fi
+          bash scripts/release-check.sh dist/release "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-distributions
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [test, build]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.ref_protected && github.repository == 'ethanhamilthon/gior' &&
+      vars.PUBLISH_TO_PYPI == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gior/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-distributions
+          path: dist/release
+      - name: Validate tag and select missing distributions
+        id: select
+        run: |
+          python3 scripts/check_release.py --tag "$GITHUB_REF_NAME" --artifacts dist/release
+          python3 scripts/select_uploads.py dist/release dist/upload "$GITHUB_REF_NAME"
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.select.outputs.upload == 'true'
+        with:
+          packages-dir: dist/upload/

@@ -1,0 +1,18 @@
+[project]
+name = "gior-herdr"
+version = "0.0.1"
+license = "MIT"
+license-files = ["LICENSE"]
+description = "Report Gior agent activity to Herdr"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[project.entry-points."gior.plugins"]
+herdr = "gior_herdr"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

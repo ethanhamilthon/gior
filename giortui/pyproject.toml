@@ -1,0 +1,21 @@
+[project]
+name = "gior"
+version = "0.0.1"
+license = "MIT"
+license-files = ["LICENSE"]
+description = "Inline terminal client for Gior"
+requires-python = ">=3.11"
+dependencies = ["giorlib==0.0.1", "blessed>=1.53.0", "markdown-it-py>=4.3.0", "wcwidth>=0.9.6", "tomlkit>=0.13,<1"]
+
+[project.scripts]
+gior = "giortui.cli:main"
+
+[tool.uv.sources]
+giorlib = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = ["giortui", "gior"]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
