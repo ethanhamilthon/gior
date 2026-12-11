@@ -25,10 +25,14 @@ gior                    # /connect to configure a provider interactively
 gior rpc                # JSON-RPC over stdio; see docs/runtime.md
 ```
 
-Install official plugins with:
+Install official plugins from the matching [GitHub Release](https://github.com/ethanhamilthon/gior/releases):
 
 ```sh
-gior install gior-local==0.0.1 gior-skills==0.0.1 gior-herdr==0.0.1
+base=https://github.com/ethanhamilthon/gior/releases/download/v0.0.1
+gior install \
+  "$base/gior_local-0.0.1-py3-none-any.whl" \
+  "$base/gior_skills-0.0.1-py3-none-any.whl" \
+  "$base/gior_herdr-0.0.1-py3-none-any.whl"
 ```
 
 The command enables discovered entry points

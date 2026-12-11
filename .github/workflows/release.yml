@@ -57,9 +57,17 @@ jobs:
       vars.PUBLISH_TO_PYPI == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: gior
+            environment: pypi
+          - package: giorlib
+            environment: pypi-giorlib
     environment:
-      name: pypi
-      url: https://pypi.org/project/gior/
+      name: ${{ matrix.environment }}
+      url: https://pypi.org/project/${{ matrix.package }}/
     permissions:
       contents: read
       id-token: write
@@ -73,9 +81,11 @@ jobs:
           path: dist/release
       - name: Validate tag and select missing distributions
         id: select
+        env:
+          PYPI_PROJECT: ${{ matrix.package }}
         run: |
-          python3 scripts/check_release.py --tag "$GITHUB_REF_NAME" --artifacts dist/release
-          python3 scripts/select_uploads.py dist/release dist/upload "$GITHUB_REF_NAME"
+          python3 scripts/check_release.py --tag "$GITHUB_REF_NAME"
+          python3 scripts/select_uploads.py dist/release dist/upload "$GITHUB_REF_NAME" "$PYPI_PROJECT"
       - uses: pypa/gh-action-pypi-publish@release/v1
         if: steps.select.outputs.upload == 'true'
         with:
