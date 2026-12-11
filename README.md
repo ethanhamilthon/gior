@@ -7,7 +7,7 @@ Gior has a small core that can be extended with plugins and clients. It's design
 - **Descriptive Base Prompt.** The built-in prompt describes the REPL and its helpers without prescribing a workflow or answer format. Enabled plugins can add project-specific instructions.
 - **Any Provider, Any Plugins, Any Clients.** Think of Gior as a modular harness. Want a different provider? Switch in seconds. Don't like our TUI? Build your own GUI or an interface wherever you want. Or use official or community-driven plugins and clients.
 
-<img src="docs/images/agent-benchmark.png" width="600" alt="250-run TUI benchmark: success rate and estimated cost per solved task">
+<img src="docs/images/gior.png" width="900" alt="Gior terminal session on the left; 250-run TUI benchmark with success rates and estimated costs per solved task on the right">
 
 
 ## Installation
