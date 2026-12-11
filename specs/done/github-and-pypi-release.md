@@ -1,6 +1,6 @@
 # Release Gior on GitHub and PyPI
 
-Status: public `main` migrated and initial hosted CI passed. The split publishing workflow, tagged release, and post-release verification remain pending.
+Status: complete. [Gior 0.0.1](https://github.com/ethanhamilthon/gior/releases/tag/v0.0.1) is published. The [tagged workflow](https://github.com/ethanhamilthon/gior/actions/runs/48791982725) passed, PyPI checksums matched the tagged build, and fresh environments verified the CLI, RPC, standalone library, and all three GitHub-hosted plugins.
 
 ## Distribution plan
 
