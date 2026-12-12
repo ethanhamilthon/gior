@@ -167,3 +167,16 @@ func TestStreamCode(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestStreamQuote(t *testing.T) {
+	var m ui
+	m.width = 80
+	if s := ansi.Strip(m.reply("> first\n>\n", false)); s != "│ first\n" {
+		t.Fatal(s)
+	}
+	if s := ansi.Strip(m.reply("> second\n>\n# Title\n", false)); s != "│ second\n\nTitle\n" {
+		t.Fatal(s)
+	}
+	for _, src := range []string{"> first\n>\n> second\n>\n> third", "> first\n>\n>\n> second\n>\n", "> first\n>\n\nAfter", "> first\n>\n# Title\n", "> first\n>\n> - nested\n> - list\n", "> ```go\n> a\n>\n> b\n> ```\n"} {
+		checkStream(t, src)
+	}
+}
