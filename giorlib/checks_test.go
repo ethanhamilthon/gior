@@ -3,6 +3,8 @@ package giorlib
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,14 +70,29 @@ func TestHelpersAndPluginErrors(t *testing.T) {
 	if err != nil || !strings.Contains(string(log), "oops") {
 		t.Fatal(err, string(log))
 	}
+	for _, size := range []image.Point{{2800, 1}, {1, 2801}, {2801, 1}} {
+		f, err := os.Create(filepath.Join(dir, fmt.Sprintf("pic%d", size.X)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, image.NewGray(image.Rectangle{Max: size})); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct{ code, want string }{
+		{`view('pic2800')`, ""}, {`view('pic2801')`, "2801x1"}, {`view('pic1')`, "1x2801"},
+		{`local b=read('pic2800');write('limit', b..string.rep(' ',2097152-#b));view('limit')`, ""},
+		{`write('large',string.rep(' ',2097153));view('large')`, "2 MiB"},
 		{`print(docs('grep'))`, "glob"}, {`write('file','a\nb\nc');print(grep('^b$',{path='file',context=1}))`, "file:3:c"},
 		{`edit('file','no','yes')`, "unexpected match"}, {`print(read('file',2,1))`, "b\n"}, {`print(sh('printf xyz'))`, `"out":"xyz"`},
 		{`fail()`, "plugin failed"}, {`x=123;error({})`, "non-string Lua error"}, {`print(x);return function()end`, "123\n"},
-		{`local a={};a.x=a;print(a)`, "table:"}, {`write('pic',string.char(137)..'PNG\r\n\26\n');view('pic')`, ""},
+		{`local a={};a.x=a;print(a)`, "table:"}, {`write('pic',string.char(137)..'PNG\r\n\26\n');view('pic')`, "cannot read image dimensions"},
 	} {
 		r := h.execute(ctx, Call{Arguments: encoded(object{"code": tc.code})})
-		if !strings.Contains(r.Text, tc.want) || tc.want == "" && len(r.Images) != 1 {
+		if !strings.Contains(r.Text, tc.want) || (tc.want == "") != (len(r.Images) == 1) {
 			t.Fatalf("%s => %+v", tc.code, r)
 		}
 	}

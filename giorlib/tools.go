@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/ethanhamilthon/gior/giorlib/internal/lua"
 	"maps"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +29,7 @@ var replScript string
 
 const help = `Use the single lua tool to execute persistent Lua 5.4 code. Only print(...) and view(path) produce output. Functions:
 read(path,startLine=1,limit) returns text. write(path,data) creates or overwrites. edit(path,old,new,count=1) requires exactly count literal matches (0=all).
-sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}. grep(pattern,{path='.',glob='*',limit=200,ignore_case=false}) returns matches (Go regexp). view(path) attaches an image. docs() returns this reference. docs("grep") and docs(name) give details.`
+sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}. grep(pattern,{path='.',glob='*',limit=200,ignore_case=false}) returns matches (Go regexp). view(path) attaches an image (max 2 MiB, 2800 px per side). docs() returns this reference. docs("grep") and docs(name) give details.`
 
 type tools struct {
 	dispatcher
@@ -169,15 +167,11 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 		}
 		return nil, os.WriteFile(path, []byte(a[2].(string)), 0644)
 	case "view":
-		b, err := os.ReadFile(path)
+		img, err := viewImage(path)
 		if err != nil {
 			return nil, err
 		}
-		mime := http.DetectContentType(b)
-		if !strings.HasPrefix(mime, "image/") {
-			return nil, errors.New("expected an image")
-		}
-		t.images = append(t.images, Image{mime, base64.StdEncoding.EncodeToString(b)})
+		t.images = append(t.images, img)
 	case "sh":
 		return t.shell(ctx, s, a[2].(map[string]any))
 	case "grep":

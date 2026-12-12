@@ -7,7 +7,7 @@ local function helpers(help, extra)
     edit='edit(path, old, new[, count]) literal substitution. Default 1, 0 replaces all.',
     grep='grep(pattern, {path=".",glob="*.go",limit=200,ignore_case=false,context=0}) -> path:line:text. Go regexp.',
     sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Timeout in seconds. No stdin.',
-    view='view(path) attaches a local image to the tool response.',
+    view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
     docs='print(docs()) lists helpers; print(docs("grep")) describes one.'
   }
   function api.docs(name)

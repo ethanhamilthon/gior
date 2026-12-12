@@ -63,7 +63,7 @@ local result = sh('go version', {timeout=10})
 print(result.code, result.out, result.err)
 ```
 
-`write(path, text)` overwrites and creates parents. `edit(path, old, new, count)` uses literal matching and requires exactly one match by default; zero replaces all. Both are silent. `view(path)` attaches a local image to the model result, not to terminal output. Never pass credentials or confidential files to a provider unintentionally.
+`write(path, text)` overwrites and creates parents. `edit(path, old, new, count)` uses literal matching and requires exactly one match by default; zero replaces all. Both are silent. `view(path)` attaches a local image to the model result, not to terminal output. It rejects files over 2 MiB or images wider or taller than 2800 px without resizing them. Never pass credentials or confidential files to a provider unintentionally.
 ### Session settings
 
 From a plugin callback, `gior.update({title='Investigate timeouts'})` persists one patch. Nonempty string fields: `provider`, `model`, `effort`, `title`. Changing provider resets omitted model and effort. Only title can change while busy. Add `if_title=ev.session.title` to skip a delayed patch if the title has since changed. Use `pcall` for errors. `gior.session()` reflects committed changes; `resumed` at `session.started` distinguishes restored sessions.

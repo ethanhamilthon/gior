@@ -8,6 +8,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/mattn/go-sqlite3 v1.14.54
 	github.com/yuin/goldmark v1.8.7
+	golang.org/x/image v0.28.0
 	golang.org/x/sys v0.38.0
 	golang.org/x/term v0.31.0
 )
