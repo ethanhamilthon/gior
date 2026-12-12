@@ -37,13 +37,24 @@ func TestSystemFrames(t *testing.T) {
 		}
 	}
 }
-func TestRetryPreview(t *testing.T) {
+func TestStepMarkdownRetry(t *testing.T) {
 	m := ui{width: 80}
-	var out string
-	for _, e := range []g.Event{{Kind: "step.started"}, {Kind: "text.delta", Text: "bad\n\n"}, {Kind: "stream.reset"}, {Kind: "stream.retry", Text: "1/3"}, {Kind: "text.delta", Text: "ok"}, {Kind: "step.finished"}} {
-		out += ansi.Strip(m.event(e))
+	for _, tc := range []struct{ kind, text, want string }{
+		{"step.started", "", ""},
+		{"text.delta", "# Head\nBody", "Head\n"},
+		{"text.delta", "\n\nunfinished", "\nBody\n"},
+		{"stream.reset", "", ""},
+		{"stream.retry", "1/3", "\n# Reconnecting... 1/3\n"},
+		{"text.delta", "ok", ""},
+		{"step.finished", "", "\nok\n"},
+		{"turn.finished", "completed", ""},
+	} {
+		out, draw := m.eventFrame(g.Event{Kind: tc.kind, Text: tc.text})
+		if ansi.Strip(out) != tc.want || (out != "" && !draw) {
+			t.Fatalf("%s: got %q (draw=%v), want %q", tc.kind, out, draw, tc.want)
+		}
 	}
-	if out != "# Reconnecting... 1/3\n\nok\n" {
-		t.Fatalf("%q", out)
+	if m.last != "ok" {
+		t.Fatalf("copied reply: %q", m.last)
 	}
 }

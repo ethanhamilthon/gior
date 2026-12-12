@@ -36,6 +36,7 @@ func (m *ui) event(e g.Event) string {
 	}
 	switch e.Kind {
 	case "stream.reset":
+		m.markdown = markdownBuffer{}
 		m.provisional.Reset()
 		m.reasoning = nil
 	case "stream.retry":
@@ -64,15 +65,14 @@ func (m *ui) event(e g.Event) string {
 		m.live.Reset()
 	case "text.delta":
 		if m.streaming {
-			m.reasoning = nil
 			m.provisional.WriteString(e.Text)
-			return ""
+		} else {
+			m.live.WriteString(e.Text)
 		}
 		if e.Text != "" {
 			m.reasoning = nil
 			m.writingAfter = m.tracker.snapshot().operation
 		}
-		m.live.WriteString(e.Text)
 		return m.reply(e.Text, false)
 	case "tool.started":
 		m.reasoning = nil
@@ -132,13 +132,11 @@ func (m *ui) reply(delta string, final bool) string {
 	return m.message(s)
 }
 func (m *ui) flush() string {
-	// A failed attempt cannot be erased from native scrollback. Only commit
-	// its preview when the step reaches tool execution or finishes.
+	// Commit only successful attempts to the copyable reply.
 	m.streaming = false
-	text := m.provisional.String()
+	m.live.WriteString(m.provisional.String())
 	m.provisional.Reset()
-	m.live.WriteString(text)
-	return m.reply(text, true)
+	return m.reply("", true)
 }
 func flat(s string) string    { return strings.Join(strings.Fields(clean(s)), " ") }
 func inline(s string) string  { return strings.NewReplacer("\n", "↵", "\t", " ").Replace(s) }
@@ -258,10 +256,7 @@ func (m *ui) layout() ([]string, int) {
 		case preview != "":
 			prefix += "reasoning: "
 			p.current = "\x1b[3m" + previewTail(preview, w-ansi.StringWidth(prefix))
-		case m.provisional.Len() > 0:
-			prefix += "writing... "
-			p.current = previewTail(flat(m.provisional.String()), w-ansi.StringWidth(prefix))
-		case m.live.Len() > 0 && m.writingAfter == p.operation:
+		case (m.live.Len() > 0 || m.provisional.Len() > 0) && m.writingAfter == p.operation:
 			p.current = "writing..."
 		case p.current == "":
 			p.current = "thinking..."
