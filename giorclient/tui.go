@@ -19,6 +19,7 @@ const help = `/connect add NAME chat|responses|messages BASE_URL [KEY]
 Enter send or steer · Shift+Enter or Alt+Enter newline · Esc stop · Ctrl+D quit`
 
 type ui struct {
+	reportedError                    bool
 	reasoning                        []rune
 	writingAfter                     int // Last helper operation seen when assistant text arrived.
 	tracker                          *tracker
@@ -56,7 +57,25 @@ func clean(s string) string {
 		return r
 	}, s)
 }
-func line(s string) any { return clean(s) }
+func notice(action, value string) string {
+	return system(strings.TrimSpace(action + " " + flat(value)))
+}
+func (m *ui) change(settings g.Settings, action, value string) (any, error) {
+	if err := m.a.Update(m.ctx, settings); err != nil {
+		return nil, err
+	}
+	if settings.Model != "" {
+		value = m.a.Info().Model
+	}
+	return notice(action, value), nil
+}
+func system(s string) string {
+	for strings.HasPrefix(s, "# ") {
+		s = strings.TrimPrefix(s, "# ")
+	}
+	return accent + "# " + s + reset
+}
+func line(s string) any { return system(flat(s)) }
 func newUI(ctx context.Context, o g.Options) (*ui, error) {
 	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24}
 	m.size()
@@ -214,7 +233,7 @@ func (m *ui) update(msg any) any {
 			}
 			cmd, err := m.submit(text)
 			if err != nil {
-				return line("Error: " + err.Error())
+				return line("error: " + err.Error())
 			}
 			if !strings.HasPrefix(text, "/connect") {
 				m.history = append(m.history, text)

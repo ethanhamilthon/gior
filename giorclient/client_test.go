@@ -289,7 +289,7 @@ func TestActivityFooter(t *testing.T) {
 	}
 	out := m.event(g.Event{Kind: "text.delta", Text: "answer"})
 	out += m.event(g.Event{Kind: "turn.finished", Text: "completed"})
-	if ansi.Strip(out) != "answer\n\n✓ 12 sec\n" {
+	if ansi.Strip(out) != "answer\n\n# ✓ 12 sec\n" {
 		t.Fatalf("%q", out)
 	}
 	if strings.Contains(promptText(&m), " sec") {
@@ -337,7 +337,7 @@ func TestTranscriptSpacing(t *testing.T) {
 }
 func TestStarCycle(t *testing.T) {
 	for i, r := range []rune("·✢✳✶✻✽✻✶✳✢·") {
-		if !strings.HasPrefix(ansi.Strip(activity(time.Duration(i)*100*time.Millisecond)), string(r)+" ") {
+		if !strings.HasPrefix(ansi.Strip(activity(time.Duration(i)*100*time.Millisecond)), "# "+string(r)+" ") {
 			t.Fatal(i)
 		}
 	}

@@ -34,6 +34,7 @@ func (m *ui) event(e g.Event) string {
 		}
 	case "turn.started":
 		m.reasoning = nil
+		m.reportedError = false
 		m.busy = true
 		m.started = time.Now()
 		m.live.Reset()
@@ -50,10 +51,13 @@ func (m *ui) event(e g.Event) string {
 	case "input.accepted":
 		return m.flush() + m.message(m.userBlock(e.Text))
 	case "input.rejected":
-		return m.flush() + m.message("Not sent: "+clean(e.Text))
+		return m.flush() + m.message(system("Not sent: "+flat(e.Text)))
 	case "error":
 		m.reasoning = nil
-		return m.flush() + m.message("Error: "+clean(e.Text))
+		m.reportedError = true
+		return m.flush() + m.message(system("error: "+flat(e.Text)))
+	case "warning", "activity", "notice":
+		return m.message(system(flat(e.Text)))
 	case "turn.finished":
 		m.reasoning = nil
 		m.busy = false
@@ -65,7 +69,10 @@ func (m *ui) event(e g.Event) string {
 		}
 		out := m.flush()
 		if e.Text != "completed" {
-			out += m.message(clean(e.Text))
+			if e.Text != "failed" || !m.reportedError {
+				out += m.message(system(flat(e.Text)))
+			}
+			m.reportedError = false
 		} else if !started.IsZero() {
 			out += m.message(timer("✓", time.Since(started)) + m.tracker.snapshot().changes())
 		}
@@ -122,7 +129,7 @@ func activity(elapsed time.Duration) string {
 	return timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
 func timer(symbol string, elapsed time.Duration) string {
-	return fmt.Sprintf("%s%s \x1b[1m%d sec%s", accent, symbol, elapsed/time.Second, reset)
+	return fmt.Sprintf("%s%s \x1b[1m%d sec%s", accent+"# ", symbol, elapsed/time.Second, reset)
 }
 func footer(info g.Info, w int) string {
 	model := flat(info.Model)
@@ -291,6 +298,9 @@ func (d *display) draw(m *ui, text string) string {
 		if text != "" && bottom < capacity {
 			bottom = min(capacity, bottom+strings.Count(ansi.Hardwrap(text, m.width, true), "\n"))
 		}
+	}
+	if capacity >= 2 && bottom == 1 && text != "" {
+		bottom = 2
 	}
 	d.bottom = bottom
 	row := bottom + 1 + m.cursorRow
