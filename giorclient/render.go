@@ -89,7 +89,12 @@ func (m *ui) message(s string) string {
 }
 
 func (m *ui) reply(delta string, final bool) string {
-	return m.message(m.markdown.feed(delta, m.width, final))
+	same := m.markdown.continued
+	s := m.markdown.feed(delta, m.width, final)
+	if same && s != "" {
+		return s + "\n"
+	}
+	return m.message(s)
 }
 func (m *ui) flush() string   { return m.reply("", true) }
 func flat(s string) string    { return strings.Join(strings.Fields(clean(s)), " ") }

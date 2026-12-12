@@ -14,8 +14,10 @@ import (
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 type markdownBuffer struct {
-	data  []byte
-	fence string
+	data      []byte
+	fence     string
+	continued bool // next output belongs to the same block
+	nextItem  int
 }
 
 func renderMarkdown(s string, width int) string {
@@ -26,7 +28,19 @@ func renderMarkdown(s string, width int) string {
 // Parse only the uncommitted suffix. Complete lines, not transport chunks,
 // determine when a block can enter the terminal's immutable scrollback.
 func (b *markdownBuffer) feed(delta string, width int, final bool) string {
-	var out []string
+	var out strings.Builder
+	drain := func(final bool) {
+		same := b.continued
+		if s := b.drain(width, final); s != "" {
+			if out.Len() > 0 {
+				out.WriteByte('\n')
+				if !same {
+					out.WriteByte('\n')
+				}
+			}
+			out.WriteString(s)
+		}
+	}
 	for delta != "" {
 		line, rest, nl := strings.Cut(delta, "\n")
 		b.data = append(b.data, line...)
@@ -35,17 +49,13 @@ func (b *markdownBuffer) feed(delta string, width int, final bool) string {
 		}
 		b.data = append(b.data, '\n')
 		delta = rest
-		if s := b.drain(width, false); s != "" {
-			out = append(out, s)
-		}
+		drain(false)
 	}
 	if final {
-		if s := b.drain(width, true); s != "" {
-			out = append(out, s)
-		}
+		drain(true)
 		*b = markdownBuffer{}
 	}
-	return strings.Join(out, "\n\n")
+	return out.String()
 }
 
 func (b *markdownBuffer) drain(width int, final bool) string {
@@ -68,14 +78,28 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 		}
 		return ""
 	}
+	if list, ok := doc.FirstChild().(*ast.List); ok && list.IsOrdered() && b.nextItem > 0 {
+		list.Start = b.nextItem
+	}
 	var keep ast.Node
+	nextItem := 0
 	cut := len(src)
 	b.fence = ""
 	if !final {
 		start := bytes.LastIndexByte(src[:max(0, last.Pos())], '\n') + 1
 		blank := len(bytes.TrimSpace(src[bytes.LastIndexByte(src[:len(src)-1], '\n')+1:])) == 0
 		done := false
-		switch last.(type) {
+		switch n := last.(type) {
+		case *ast.List:
+			// Keep only the open sibling. Goldmark has already distinguished
+			// continuations and nested lists from genuine top-level items.
+			if n.ChildCount() > 1 {
+				child := n.LastChild()
+				cut = bytes.LastIndexByte(src[:child.Pos()], '\n') + 1
+				n.RemoveChild(n, child)
+				nextItem = n.Start + n.ChildCount()
+				done = true
+			}
 		case *ast.Heading, *ast.ThematicBreak:
 			done = true
 		case *ast.Paragraph, *ast.Blockquote, *ext.Table:
@@ -112,6 +136,8 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 			blocks = append(blocks, s)
 		}
 	}
+	b.continued = nextItem > 0
+	b.nextItem = nextItem
 	b.data = src[cut:]
 	return strings.Join(blocks, "\n\n")
 }

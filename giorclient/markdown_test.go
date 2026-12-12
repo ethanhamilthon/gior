@@ -31,7 +31,7 @@ func TestMarkdownChunks(t *testing.T) {
 }
 func TestMarkdownEarly(t *testing.T) {
 	m := ui{width: 80}
-	for _, tc := range [][2]string{{"# Head", ""}, {"\nBody", "Head\n"}, {"\n\n- item\n", "\nBody\n"}, {"- second\n\n", ""}, {"```txt\n", "\n• item\n• second\n"}, {"# raw\n", ""}, {"```\n", "\ntxt\n│ # raw\n"}, {"unfinished", ""}} {
+	for _, tc := range [][2]string{{"# Head", ""}, {"\nBody", "Head\n"}, {"\n\n- item\n", "\nBody\n"}, {"- second\n\n", "\n• item\n"}, {"```txt\n", "• second\n"}, {"# raw\n", ""}, {"```\n", "\ntxt\n│ # raw\n"}, {"unfinished", ""}} {
 		if got := ansi.Strip(m.reply(tc[0], false)); got != tc[1] {
 			t.Fatalf("%q: got %q, want %q", tc[0], got, tc[1])
 		}
@@ -121,5 +121,43 @@ func TestMarkdownPalette(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %q", want, got)
 		}
+	}
+}
+func BenchmarkMarkdownStreamList(b *testing.B) {
+	for _, size := range []struct {
+		name string
+		n    int
+	}{{"100", 100}, {"1000", 1000}, {"10000", 10000}} {
+		b.Run(size.name, func(b *testing.B) {
+			for b.Loop() {
+				var buf markdownBuffer
+				for i := 0; i < size.n; i++ {
+					buf.feed("- item with some **text**\n", 120, false)
+				}
+				buf.feed("", 120, true)
+			}
+		})
+	}
+}
+func checkStream(t *testing.T, src string) {
+	t.Helper()
+	for _, w := range []int{17, 80} {
+		want := renderMarkdown(src, w) + "\n"
+		for _, step := range []int{1, 7, len(src)} {
+			m := ui{width: w}
+			var out strings.Builder
+			for i := 0; i < len(src); i += step {
+				out.WriteString(m.reply(src[i:min(i+step, len(src))], false))
+			}
+			out.WriteString(m.flush())
+			if out.String() != want {
+				t.Fatalf("%q width %d step %d: got %q want %q", src, w, step, out.String(), want)
+			}
+		}
+	}
+}
+func TestStreamList(t *testing.T) {
+	for _, src := range []string{"8. a\n1. **b**\n1. c\n1. d\n\n# After\n", "Intro\n\n- [x] test\n  more text\n  - nested\n  - two\n- [ ] next\n- last", "- 🍎\n\n- two\n\n  body\n- three\n+ new\n+ next\n", "1) a\n2) b\n3) c\n"} {
+		checkStream(t, src)
 	}
 }
