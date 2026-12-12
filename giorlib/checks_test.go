@@ -59,7 +59,11 @@ func TestHelpersAndPluginErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.close()
-	h.notify(ctx, Info{}, true, Event{Kind: "turn.started"})
+	h.start(Info{})
+	h.enqueue(Info{}, true, Event{Kind: "turn.started"})
+	h.enqueue(Info{}, false, Event{Kind: "app.quit"})
+	h.owners.Wait()
+	h.cancel()
 	log, err := os.ReadFile(filepath.Join(dir, "gior.log"))
 	if err != nil || !strings.Contains(string(log), "oops") {
 		t.Fatal(err, string(log))

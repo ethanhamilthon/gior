@@ -34,8 +34,10 @@ read(path,startLine=1,limit) returns text. write(path,data) creates or overwrite
 sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}. grep(pattern,{path='.',glob='*',limit=200,ignore_case=false}) returns matches (Go regexp). view(path) attaches an image. docs() returns this reference. docs("grep") and docs(name) give details.`
 
 type tools struct {
+	dispatcher
+	session           func() any
 	resumed           bool
-	update            func(Settings) (any, error)
+	update            func(context.Context, Settings, string) error
 	plugins, repl     *lua.VM
 	home, cwd, system string
 	out               strings.Builder
@@ -47,6 +49,7 @@ func infoTable(i Info, busy bool) map[string]any {
 	return map[string]any{"id": i.ID, "title": i.Title, "cwd": i.CWD, "provider": i.Provider, "model": i.Model, "effort": i.Effort, "busy": busy}
 }
 func (t *tools) init(ctx context.Context, home string, i Info, source string, pkg LuaPackage) error {
+	t.vm = make(chan struct{}, 1)
 	t.home = home
 	t.cwd = i.CWD
 	pkg = maps.Clone(pkg)
@@ -63,14 +66,23 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 			text, _, err := Complete(ctx, str(a[1]), CompletionOptions{Home: home, Provider: str(o["provider"]), Model: str(o["model"]), Effort: str(o["effort"]), System: str(o["system"])})
 			return text, err
 		}
+		if len(a) == 1 && a[0] == "session" {
+			if t.session == nil {
+				return infoTable(i, false), nil
+			}
+			return t.session(), nil
+		}
 		if len(a) == 2 && a[0] == "update" {
 			if t.update == nil {
 				return nil, errors.New("no active session")
 			}
 			m := obj(a[1])
-			return t.update(Settings{Provider: str(m["provider"]), Model: str(m["model"]), Title: str(m["title"]), Effort: str(m["effort"])})
+			return nil, t.update(ctx, Settings{Provider: str(m["provider"]), Model: str(m["model"]), Title: str(m["title"]), Effort: str(m["effort"])}, str(m["if_title"]))
 		}
 		if len(a) >= 2 {
+			if (a[0] == "print" || a[0] == "writeout" || a[0] == "view") && ctx.Value(replOutput{}) == nil {
+				return nil, errors.New("tool output outside REPL call")
+			}
 			switch a[0] {
 			case "log", "read", "write", "print", "writeout", "sh", "grep", "view":
 				return t.host(ctx, a)
@@ -91,28 +103,20 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 		names = append(names, n)
 	}
 	doc := help + "\nGlobal variables persist between calls; local variables do not. Helper paths and sh use this working directory: " + i.CWD
-	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, infoTable(i, false), clientNames, source, doc)
+	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, clientNames, source, doc)
 	if err != nil {
 		return err
 	}
 	cfg := v.(map[string]any)
+	t.status = cfg["status"]
 	doc = cfg["help"].(string)
 	t.system = doc + "\n" + fmt.Sprint(cfg["system"])
 	_, err = t.repl.Run(ctx, helperScript+"\n"+replScript, doc, cfg["names"], cfg["docs"])
 	return err
 }
-func (t *tools) notify(ctx context.Context, i Info, busy bool, e Event) {
-	info := infoTable(i, busy)
-	info["resumed"] = t.resumed
-	var s any = info
-	if e.Kind == "session.closed" || e.Kind == "app.quit" {
-		s = nil
-	}
-	_, err := t.plugins.Run(ctx, "notify(...)", s, e.Kind, map[string]any{"old": e.Old, "new": e.New, "automatic": e.Automatic, "kind": e.Kind, "text": e.Text, "session_id": i.ID, "turn_id": e.TurnID})
-	if err != nil {
-		t.log(err.Error())
-	}
-}
+
+type replOutput struct{}
+
 func (t *tools) log(text string) {
 	f, err := os.OpenFile(filepath.Join(t.home, "gior.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err == nil {
@@ -151,7 +155,7 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	case "log":
 		t.log(s)
 	case "plugin":
-		return t.plugins.Run(ctx, "return invoke(...)", a[1:]...)
+		return t.call(context.WithValue(ctx, replOutput{}, true), "return invoke(...)", a[1:]...)
 	case "print":
 		fmt.Fprintln(&t.out, s)
 	case "writeout":

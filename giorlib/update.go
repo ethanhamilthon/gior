@@ -56,27 +56,27 @@ func (a *Agent) changes(old, i Info, auto bool) {
 	}
 	for _, f := range [][3]string{{"provider", old.Provider, i.Provider}, {"model", old.Model, i.Model}, {"effort", old.Effort, i.Effort}, {"title", old.Title, i.Title}} {
 		if f[1] != f[2] {
-			a.notices = append(a.notices, Event{Kind: "update." + f[0], SessionID: i.ID, TurnID: a.turn, Old: f[1], New: f[2], Automatic: auto})
+			a.deliver(Event{Kind: "update." + f[0], SessionID: i.ID, TurnID: a.turn, Old: f[1], New: f[2], Automatic: auto})
 		}
 	}
-	a.notices = append(a.notices, Event{Kind: "session.updated", SessionID: i.ID, TurnID: a.turn})
+	a.deliver(Event{Kind: "session.updated", SessionID: i.ID, TurnID: a.turn})
 }
 
-// Only the transport waits off-worker. Serialize all mutations and Lua
-// callbacks here, even when a provider stalls or is backing off.
+// Service both client and plugin writes while waiting for the provider.
 func (a *Agent) stream(ctx context.Context, p Provider, i Info) (r Record, u Usage, err error) {
 	type delta struct{ k, v string }
+	history := a.history
 	ch := make(chan delta)
 	go func() {
 		defer close(ch)
-		r, u, err = generate(ctx, p, i, a.tools.system, a.history, func(k, v string) { ch <- delta{k, v} })
+		r, u, err = generate(ctx, p, i, a.tools.system, history, func(k, v string) { ch <- delta{k, v} })
 	}()
 	for {
 		select {
 		case cmd := <-a.commands:
-			problem := cmd.fn()
-			a.drain()
-			cmd.done <- problem
+			a.handle(cmd)
+		case cmd := <-a.writes:
+			a.handle(cmd)
 		case d, ok := <-ch:
 			if !ok {
 				return

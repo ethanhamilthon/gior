@@ -42,11 +42,9 @@ var ErrBusy = errors.New("agent busy")
 
 func newID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
-// The worker exclusively owns history, Lua and the provider stream. The mutex
+// The worker exclusively owns history and the provider stream. The mutex
 // protects the inbox and the transition between steering and starting a new turn.
 type Agent struct {
-	notices        []Event
-	draining       bool
 	ctx            context.Context
 	cancel         context.CancelFunc
 	done           chan struct{}
@@ -63,6 +61,8 @@ type Agent struct {
 	stop           context.CancelFunc
 	turnCtx        context.Context
 	commands       chan command
+	writes         chan command
+	closed         bool
 }
 type command struct {
 	fn   func() error
@@ -115,7 +115,10 @@ func Start(ctx context.Context, o Options) (*Agent, <-chan Event, error) {
 		}
 	}
 	a.tools.resumed = o.ID != ""
-	a.tools.update = a.apply
+	a.writes = make(chan command)
+	a.tools.update = a.pluginUpdate
+	a.tools.session = a.session
+	a.tools.start(a.info)
 	go a.run()
 	return a, a.events, nil
 }
@@ -200,20 +203,22 @@ func (a *Agent) idle(ctx context.Context, fn func() error) error {
 	return a.command(ctx, fn)
 }
 func (a *Agent) command(ctx context.Context, fn func() error) error {
-	cmd := command{fn, make(chan error, 1)}
+	return a.submit(ctx, a.commands, command{fn, make(chan error, 1)})
+}
+func (a *Agent) submit(ctx context.Context, queue chan command, cmd command) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-a.ctx.Done():
 		return ErrClosed
-	case a.commands <- cmd:
+	case queue <- cmd:
 	}
 	return <-cmd.done
 }
 func (a *Agent) Pick(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	err := a.idle(ctx, func() error {
-		v, err := a.tools.plugins.Run(a.ctx, "return collect()")
+		v, err := awaitLua(a, func() (any, error) { return a.tools.call(a.ctx, "return collect()") })
 		if err != nil {
 			return err
 		}
@@ -233,31 +238,20 @@ func (a *Agent) emit(kind, text string) {
 	if kind == "turn.finished" {
 		evt.Usage = &i.Usage
 	}
-	a.notices = append(a.notices, evt)
-	a.drain()
-}
-func (a *Agent) drain() {
-	if a.draining {
-		return
-	}
-	a.draining = true
-	defer func() { a.draining = false }()
-	for len(a.notices) > 0 {
-		evt := a.notices[0]
-		a.notices = a.notices[1:]
-		a.deliver(evt)
-	}
+	a.deliver(evt)
 }
 func (a *Agent) deliver(evt Event) {
 	i := a.Info()
 	kind := evt.Kind
-	if kind != "text.delta" && kind != "reasoning.delta" {
-		ctx := a.ctx
-		running := a.turn != "" && a.turnCtx.Err() == nil && kind != "turn.finished" && kind != "input.rejected" && kind != "error"
-		if running {
-			ctx = a.turnCtx
+	if kind != "text.delta" && kind != "reasoning.delta" && kind != "input.rejected" {
+		hook := evt
+		if kind == "input.accepted" {
+			hook.Kind = "prompt"
 		}
-		a.tools.notify(ctx, i, running, evt)
+		a.mu.Lock()
+		running := a.busy && !a.stopping
+		a.mu.Unlock()
+		a.tools.enqueue(i, running, hook)
 	}
 	// Prefer delivery even if shutdown races with a queued event.
 	select {
@@ -281,27 +275,28 @@ func (a *Agent) run() {
 	defer close(a.done)
 	defer close(a.events)
 	defer a.db.Close()
-	defer a.tools.close()
+	defer a.tools.shutdown()
 	a.emit("app.started", "")
 	a.emit("session.started", "")
 	for {
 		select {
 		case <-a.ctx.Done():
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			a.mu.Lock()
+			a.closed = true
+			a.mu.Unlock()
 			for _, k := range []string{"session.closed", "app.quit"} {
 				ev := Event{Kind: k, SessionID: a.info.ID}
-				a.tools.notify(ctx, a.info, false, ev)
+				a.tools.enqueue(a.info, false, ev)
 				select {
 				case a.events <- ev:
 				default:
 				}
 			}
-			cancel()
 			return
 		case cmd := <-a.commands:
-			err := cmd.fn()
-			a.drain()
-			cmd.done <- err
+			a.handle(cmd)
+		case cmd := <-a.writes:
+			a.handle(cmd)
 		case <-a.wake:
 			a.runTurn()
 		}
@@ -395,7 +390,10 @@ func (a *Agent) step(ctx context.Context) (bool, error) {
 	batch := []Record{r}
 	for _, c := range r.Calls {
 		a.emit("tool.started", c.Arguments)
-		result := a.tools.execute(ctx, c)
+		result, problem := awaitLua(a, func() (Record, error) { return a.tools.execute(ctx, c), nil })
+		if problem != nil {
+			return false, ctx.Err()
+		}
 		batch = append(batch, result)
 		a.emit("tool.finished", result.Text)
 	}

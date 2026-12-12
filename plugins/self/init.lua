@@ -11,15 +11,15 @@ gior.docs('config', [[Home: -home overrides GIOR_HOME, default ~/.gior. Embedded
 
 gior.docs('plugin-api', [[Create plugins/example/init.lua under the effective home and load it from startup. Example:
 local g = require('gior')
-g.on('session.started', function() g.log(g.session().id) end)
+g.on('session.started', function(e) g.log(e.session_id) end)
 g.repl_function('hello', function(name) return 'Hello '..name end)
 g.docs('example', 'Try print(hello("Gior"))')
-Hooks run in the plugin VM. Export functions explicitly to the persistent REPL. Use g.wrap('read', function(next, ...) return next(...) end) to delegate to the previous implementation. Register unique nonempty topic names and text during startup. Changes take effect on the next session. See docs/lua.md in the source tree.]])
+Hooks run asynchronously in order in the plugin VM. Register hooks and exports only during startup. Export functions explicitly to the persistent REPL. Use g.wrap('read', function(next, ...) return next(...) end) to delegate to the previous implementation. Register unique nonempty topic names and text during startup. Changes take effect on the next session. See docs/lua.md in the source tree.]])
 
-gior.on('startup.finished', function(event)
+gior.snapshot_docs(function(status)
   local lines = {'Installed plugin entries (loaded = startup succeeded, skipped = not selected, failed = startup error):'}
   for _,name in ipairs(gior.plugins) do
-    lines[#lines+1] = name..': '..event.status[name]..' '..gior.home..'/plugins/'..name..'/init.lua'
+    lines[#lines+1] = name..': '..status[name]..' '..gior.home..'/plugins/'..name..'/init.lua'
   end
   gior.docs('plugins', table.concat(lines,'\n'))
 end)
