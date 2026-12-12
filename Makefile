@@ -29,10 +29,13 @@ live:
 	@test -f live.local.json || { echo "Create live.local.json first"; exit 1; }
 	go test -tags live -v -count=1 -run '^TestLive$$' ./giorlib
 loc:
-	@total=0; for dir in giorlib giorclient; do \
-		lines=$$(find "$$dir" -type f -name '*.go' -exec cat {} + | awk 'END {print NR}'); \
-		echo "$$dir: $$lines lines"; \
-		total=$$((total + lines)); \
-	done; echo "total: $$total lines"
+	@printf '%-12s %7s %8s %7s %7s %7s\n' Directory 'Go Prod' 'Go Tests' Lua C/H Total; \
+	for dir in giorlib giorclient plugins; do \
+		lines() { find "$$dir" -type f \( "$$@" \) -exec cat {} + | awk 'END {print NR}'; }; \
+		echo "$$dir" $$(lines -name '*.go' ! -name '*_test.go') $$(lines -name '*_test.go') \
+			$$(lines -name '*.lua') $$(lines -name '*.c' -o -name '*.h'); \
+	done | awk 'BEGIN { fmt="%-12s %7d %8d %7d %7d %7d\n" } \
+		{ printf fmt,$$1,$$2,$$3,$$4,$$5,$$2+$$3+$$4+$$5; p+=$$2; t+=$$3; l+=$$4; c+=$$5 } \
+		END { printf fmt,"total",p,t,l,c,p+t+l+c }'
 clean:
 	rm -f bin/gior
