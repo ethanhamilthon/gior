@@ -89,8 +89,7 @@ func (m *ui) message(s string) string {
 }
 
 func (m *ui) reply(delta string, final bool) string {
-	same := m.markdown.continued
-	s := m.markdown.feed(delta, m.width, final)
+	s, same := m.markdown.fragments(delta, m.width, final)
 	if same && s != "" {
 		return s + "\n"
 	}

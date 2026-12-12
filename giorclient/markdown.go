@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 
+	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -14,10 +15,11 @@ import (
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 type markdownBuffer struct {
-	data      []byte
-	fence     string
-	continued bool // next output belongs to the same block
-	nextItem  int
+	data       []byte
+	fence      string
+	plainFence bool
+	continued  bool // next output belongs to the same block
+	nextItem   int
 }
 
 func renderMarkdown(s string, width int) string {
@@ -28,11 +30,21 @@ func renderMarkdown(s string, width int) string {
 // Parse only the uncommitted suffix. Complete lines, not transport chunks,
 // determine when a block can enter the terminal's immutable scrollback.
 func (b *markdownBuffer) feed(delta string, width int, final bool) string {
+	s, _ := b.fragments(delta, width, final)
+	return s
+}
+
+// A closing fence can consume input without printing anything. Report
+// continuity of the first visible fragment, not the first input line.
+func (b *markdownBuffer) fragments(delta string, width int, final bool) (string, bool) {
 	var out strings.Builder
+	var firstSame bool
 	drain := func(final bool) {
 		same := b.continued
 		if s := b.drain(width, final); s != "" {
-			if out.Len() > 0 {
+			if out.Len() == 0 {
+				firstSame = same
+			} else {
 				out.WriteByte('\n')
 				if !same {
 					out.WriteByte('\n')
@@ -55,12 +67,15 @@ func (b *markdownBuffer) feed(delta string, width int, final bool) string {
 		drain(true)
 		*b = markdownBuffer{}
 	}
-	return out.String()
+	return out.String(), firstSame
 }
 
 func (b *markdownBuffer) drain(width int, final bool) string {
 	if len(b.data) == 0 {
 		return ""
+	}
+	if b.plainFence {
+		return b.codeLine(width, final)
 	}
 	if !final && b.fence != "" {
 		// Do not repeatedly parse the body of a long code sample.
@@ -114,7 +129,13 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 			}
 			done = end < len(src)
 			if !done {
-				b.fence = string(bytes.TrimLeft(src[start:], " \t")[:3])
+				lang := string(n.Language(src))
+				lexer := lexers.Get(lang)
+				// Chroma cannot resume arbitrary multiline tokens across lines.
+				b.plainFence = width >= 5 && (lang == "" || lexer == nil || lexer.Config().Name == "plaintext")
+				if !b.plainFence {
+					b.fence = string(bytes.TrimLeft(src[start:], " \t")[:3])
+				}
 			}
 		}
 		if !done {
@@ -140,4 +161,30 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 	b.nextItem = nextItem
 	b.data = src[cut:]
 	return strings.Join(blocks, "\n\n")
+}
+
+// Retain only the opener. Let Goldmark handle indentation, tabs and
+// matching fences exactly as it does for the full document.
+func (b *markdownBuffer) codeLine(width int, final bool) string {
+	src := []byte(clean(string(b.data)))
+	end := bytes.IndexByte(src, '\n') + 1
+	if final && len(src) == end && b.continued {
+		return ""
+	}
+	doc := markdown.Parser().Parse(text.NewReader(src))
+	code := doc.FirstChild().(*ast.FencedCodeBlock)
+	first := !b.continued
+	if code.Lines().Len() == 0 {
+		*b = markdownBuffer{}
+		if !first {
+			return ""
+		}
+	} else {
+		b.data = src[:end]
+		b.continued = true
+		if !first {
+			code.Info = nil
+		}
+	}
+	return (mdRenderer{src: src}).block(code, max(1, width-1))
 }

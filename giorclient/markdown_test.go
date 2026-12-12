@@ -31,7 +31,7 @@ func TestMarkdownChunks(t *testing.T) {
 }
 func TestMarkdownEarly(t *testing.T) {
 	m := ui{width: 80}
-	for _, tc := range [][2]string{{"# Head", ""}, {"\nBody", "Head\n"}, {"\n\n- item\n", "\nBody\n"}, {"- second\n\n", "\n• item\n"}, {"```txt\n", "• second\n"}, {"# raw\n", ""}, {"```\n", "\ntxt\n│ # raw\n"}, {"unfinished", ""}} {
+	for _, tc := range [][2]string{{"# Head", ""}, {"\nBody", "Head\n"}, {"\n\n- item\n", "\nBody\n"}, {"- second\n\n", "\n• item\n"}, {"```txt\n", "• second\n"}, {"# raw\n", "\ntxt\n│ # raw\n"}, {"```\n", ""}, {"unfinished", ""}} {
 		if got := ansi.Strip(m.reply(tc[0], false)); got != tc[1] {
 			t.Fatalf("%q: got %q, want %q", tc[0], got, tc[1])
 		}
@@ -77,13 +77,10 @@ func TestWordRows(t *testing.T) {
 }
 func TestMarkdownFenceBoundaries(t *testing.T) {
 	var b markdownBuffer
-	for _, line := range []string{"````txt\n", "    keep indent\n", "```\n", "\n", "````still code\n"} {
-		if got := b.feed(line, 40, false); got != "" {
-			t.Fatalf("early output %q", got)
+	for _, tc := range [][2]string{{"````txt\n", ""}, {"    keep indent\n", "txt\n│     keep indent"}, {"```\n", "│ ```"}, {"\n", "│ "}, {"````still code\n", "│ ````still code"}, {"````\n", ""}} {
+		if got := ansi.Strip(b.feed(tc[0], 40, false)); got != tc[1] {
+			t.Fatalf("%q: got %q want %q", tc[0], got, tc[1])
 		}
-	}
-	if got := ansi.Strip(b.feed("````\n", 40, false)); got != "txt\n│     keep indent\n│ ```\n│ \n│ ````still code" {
-		t.Fatal(got)
 	}
 	if got := ansi.Strip(b.feed("~~~\nunfinished", 40, true)); got != "│ unfinished" {
 		t.Fatal(got)
@@ -159,5 +156,14 @@ func checkStream(t *testing.T, src string) {
 func TestStreamList(t *testing.T) {
 	for _, src := range []string{"8. a\n1. **b**\n1. c\n1. d\n\n# After\n", "Intro\n\n- [x] test\n  more text\n  - nested\n  - two\n- [ ] next\n- last", "- 🍎\n\n- two\n\n  body\n- three\n+ new\n+ next\n", "1) a\n2) b\n3) c\n"} {
 		checkStream(t, src)
+	}
+}
+func TestStreamCode(t *testing.T) {
+	for _, src := range []string{"~~~\n~~~\n", "~~~unknownxyz\nhello\n\n  world\n~~~~\n# Next\n", "  ```txt\n    abc\n\txyz\n  ```\n\nAfter", "- a\n- b\n```\none\ntwo\n```\n- c\n- d\n", "```\nhello\nworld", "```\nhello\n", "```go\n/* hello\nworld */\n```"} {
+		checkStream(t, src)
+	}
+	var b markdownBuffer
+	if got := b.feed("```go\n/* hi\nthere */\n", 80, false); got != "" {
+		t.Fatal(got)
 	}
 }
