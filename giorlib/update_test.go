@@ -1,6 +1,7 @@
 package giorlib
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,11 +12,11 @@ import (
 
 func TestPatchQueue(t *testing.T) {
 	ctx := t.Context()
-	a, ch, err := Start(ctx, Options{Home: t.TempDir(), Provider: "old", Model: "m", Effort: "high", Lua: `local g=require('gior');local log=''
+	var log strings.Builder
+	a, ch, err := Start(ctx, Options{Package: LuaPackage{"record": func(_ context.Context, args []any) (any, error) { log.WriteString(args[0].(string)); return nil, nil }}, Home: t.TempDir(), Provider: "old", Model: "m", Effort: "high", Lua: `local g=require('gior');local record=require('client').record
  g.on('update.provider',function(e)
- log=log..'exact;';assert(not pcall(g.update,{title='bad',bogus=1}));assert(not pcall(g.update,{title=false}));g.update({title='nested'});log=log..g.session().title..';' end)
- g.on('update.*',function(e) log=log..e.kind..';' end)
- g.mentions(function() return {log=log} end)`})
+ record('exact;');assert(not pcall(g.update,{title='bad',bogus=1}));assert(not pcall(g.update,{title=false}));g.update({title='nested'});record(g.session().title..';') end)
+ g.on('update.*',function(e) record(e.kind..';') end)`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,9 +35,8 @@ func TestPatchQueue(t *testing.T) {
 			t.Fatal(kind)
 		}
 	}
-	log, err := a.Mentions(ctx)
-	if err != nil || log["log"] != "exact;nested;update.provider;update.model;update.effort;update.title;" {
-		t.Fatal(log, err)
+	if log.String() != "exact;nested;update.provider;update.model;update.effort;update.title;" {
+		t.Fatal(log.String())
 	}
 	if err = a.Update(ctx, Settings{Title: "nested"}); err != nil || len(ch) != 0 {
 		t.Fatal(err)

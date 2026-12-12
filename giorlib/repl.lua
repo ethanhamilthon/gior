@@ -1,5 +1,5 @@
-local help,names=...
-local api=helpers(function() return help end)
+local help,names,docs=...
+local api=helpers(function() return help end,docs)
 for _,name in ipairs(names) do
   api[name]=function(...) return _host('plugin',name,...) end
 end

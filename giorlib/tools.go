@@ -58,6 +58,11 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 		clientNames = append(clientNames, name)
 	}
 	t.plugins = lua.New(func(ctx context.Context, a []any) (any, error) {
+		if len(a) == 3 && a[0] == "llm" {
+			o := obj(a[2])
+			text, _, err := Complete(ctx, str(a[1]), CompletionOptions{Home: home, Provider: str(o["provider"]), Model: str(o["model"]), Effort: str(o["effort"]), System: str(o["system"])})
+			return text, err
+		}
 		if len(a) == 2 && a[0] == "update" {
 			if t.update == nil {
 				return nil, errors.New("no active session")
@@ -93,7 +98,7 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 	cfg := v.(map[string]any)
 	doc = cfg["help"].(string)
 	t.system = doc + "\n" + fmt.Sprint(cfg["system"])
-	_, err = t.repl.Run(ctx, helperScript+"\n"+replScript, doc, cfg["names"])
+	_, err = t.repl.Run(ctx, helperScript+"\n"+replScript, doc, cfg["names"], cfg["docs"])
 	return err
 }
 func (t *tools) notify(ctx context.Context, i Info, busy bool, e Event) {

@@ -1,5 +1,5 @@
 -- Shared implementations: wrapped originals run locally in the plugin VM.
-local function helpers(help)
+local function helpers(help, extra)
   local api = {}
   local topics={
     read='read(path[, firstLine[, lineCount]]) -> string. Lines start at 1.',
@@ -11,8 +11,14 @@ local function helpers(help)
     docs='print(docs()) lists helpers; print(docs("grep")) describes one.'
   }
   function api.docs(name)
-    if not name then return help() end
-    return topics[name] or ('No documentation for '..tostring(name))
+    if not name then
+      local index={}
+      for key in pairs(topics) do index[#index+1]=key end
+      for key in pairs(extra or {}) do index[#index+1]=key end
+      table.sort(index)
+      return help()..'\nTopics: '..table.concat(index, ', ')
+    end
+    return topics[name] or (extra and extra[name]) or ('No documentation for '..tostring(name))
   end
   local function read(path,start,limit)
     local s=_host('read',path)
@@ -39,5 +45,5 @@ local function helpers(help)
   function api.view(path) _host('view',path) end
   function api.print(...) _host('print', table.concat({...}, '\t')) end
   api['io.write']=function(...) _host('writeout',table.concat({...})) end
-  return api
+  return api, topics
 end

@@ -253,7 +253,7 @@ func (a *Agent) deliver(evt Event) {
 	kind := evt.Kind
 	if kind != "text.delta" && kind != "reasoning.delta" {
 		ctx := a.ctx
-		running := a.turn != "" && kind != "turn.finished" && kind != "input.rejected" && kind != "error"
+		running := a.turn != "" && a.turnCtx.Err() == nil && kind != "turn.finished" && kind != "input.rejected" && kind != "error"
 		if running {
 			ctx = a.turnCtx
 		}

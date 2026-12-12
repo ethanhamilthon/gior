@@ -1,5 +1,6 @@
 -- local: add project instructions (AGENTS.md in the working directory) to the system prompt.
 local gior = require("gior")
+gior.docs("local", "Reads AGENTS.md from the session working directory into the system prompt at startup.")
 local RULES_FILE = "AGENTS.md"
 
 local f = io.open(gior.session().cwd .. "/" .. RULES_FILE, "r")

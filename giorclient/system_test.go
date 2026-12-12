@@ -8,7 +8,11 @@ import (
 )
 
 func TestSystemFrames(t *testing.T) {
-	m := pickerUI(t, g.Options{})
+	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Lua: `assert(require("gior").helpers.docs("commands"):find("/model"))`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.a.Close()
 	m.width, m.height = 80, 24
 	d := display{bottom: 1}
 	frames := d.draw(m, "")

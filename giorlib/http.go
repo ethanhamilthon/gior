@@ -89,8 +89,11 @@ func streamAttempt(ctx context.Context, p Provider, body object, emit func(strin
 	const idle = 3 * time.Minute
 	timeout := time.AfterFunc(idle, func() { cancel(transient{errors.New("provider stream idle for 3m")}) })
 	defer timeout.Stop()
-	b, err := request(ctx, p, path, payload(p.Protocol, i, system, h))
+	b, err := request(ctx, p, path, body)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return Record{}, Usage{}, cause
+		}
 		return Record{}, Usage{}, err
 	}
 	defer b.Close()
@@ -102,6 +105,9 @@ func streamAttempt(ctx context.Context, p Provider, body object, emit func(strin
 		var v object
 		if err := json.Unmarshal([]byte(data), &v); err != nil {
 			return fmt.Errorf("invalid stream data: %w", err)
+		}
+		if body["tools"] == nil && unexpectedCall(v) {
+			return errUnexpectedCall
 		}
 		return s.consume(v)
 	}

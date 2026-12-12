@@ -113,7 +113,11 @@ func (m *ui) start(o g.Options) error {
 		o.Package = g.LuaPackage{}
 	}
 	o.Package["info"] = track.info
-	o.Lua = "do\n" + activityLua + "\nend\n" + o.Lua
+	var commandHelp strings.Builder
+	for _, c := range commands {
+		fmt.Fprintf(&commandHelp, "%s: %s\n", c.label, c.value)
+	}
+	o.Lua = fmt.Sprintf("require('gior').docs('commands',%q)\n", commandHelp.String()) + "do\n" + activityLua + "\nend\n" + o.Lua
 	a, ch, err := g.Start(m.ctx, o)
 	if err != nil {
 		return err
@@ -128,7 +132,7 @@ func (m *ui) start(o g.Options) error {
 	m.events = ch
 	m.initial = ""
 	if o.ID != "" {
-		m.initial = "resumed session #" + a.Info().ID + "\n" + log.String()
+		m.initial = notice("resumed session", a.Info().ID) + "\n" + log.String()
 	}
 	m.request++
 	m.pick = nil
@@ -291,7 +295,7 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		for _, p := range ps {
 			if p.Name == arg {
-				return line("Select a model with /model"), m.a.Update(ctx, g.Settings{Provider: p.Name})
+				return m.change(g.Settings{Provider: p.Name}, "connected to", p.Name)
 			}
 			choices = append(choices, choice{p.Name + " · " + p.Protocol + " · " + p.URL, p.Name})
 		}
@@ -304,7 +308,7 @@ func (m *ui) submit(text string) (any, error) {
 		return m.choose("providers", "/connect", choices), nil
 	case "/model":
 		if arg != "" {
-			return nil, m.a.Update(ctx, g.Settings{Model: arg})
+			return m.change(g.Settings{Model: arg}, "model changed to", arg)
 		}
 		ps, err := g.ListProviders(ctx, home)
 		if err != nil {
@@ -330,9 +334,9 @@ func (m *ui) submit(text string) (any, error) {
 			}
 			return m.choose("reasoning effort", "/effort", choices), nil
 		}
-		return nil, m.a.Update(ctx, g.Settings{Effort: arg})
+		return m.change(g.Settings{Effort: arg}, "reasoning effort set to", arg)
 	case "/rename":
-		return nil, m.a.Update(ctx, g.Settings{Title: arg})
+		return m.change(g.Settings{Title: arg}, "session renamed to", arg)
 	case "/resume", "/new":
 		if cmd == "/resume" && arg == "" {
 			sessions, err := g.ListSessions(ctx, home)
@@ -350,6 +354,9 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		if err := m.start(o); err != nil {
 			return nil, err
+		}
+		if cmd == "/new" {
+			return notice("new session", m.a.Info().ID), nil
 		}
 		return m.initial, nil
 	case "/plugins":

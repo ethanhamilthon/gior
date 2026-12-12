@@ -1,5 +1,6 @@
 -- herdr: report Gior lifecycle events to Herdr's pane reporting CLI (only inside a Herdr pane).
 local gior = require("gior")
+gior.docs("herdr", "Reports lifecycle to the Herdr CLI when running in a Herdr pane.")
 local pane = os.getenv("HERDR_PANE_ID")
 if not pane or pane == "" then return end
 

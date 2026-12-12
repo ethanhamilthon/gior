@@ -1,5 +1,6 @@
 -- skills: list available skills (~/.agents/skills/*/SKILL.md) in the system prompt and file picker.
 local gior = require("gior")
+gior.docs("skills", "Discovers ~/.agents/skills/*/SKILL.md at startup. Match the description, then read(path) for instructions. Use @ mentions (skill:name) in the TUI or inspect the skill directory directly.")
 local root = (os.getenv("HOME") or "") .. "/.agents/skills"
 
 local function json_string(s)

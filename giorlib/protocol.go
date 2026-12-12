@@ -23,7 +23,7 @@ func imageBlock(proto string, img Image) object {
 	}
 	return object{"type": "image_url", "image_url": object{"url": url}}
 }
-func payload(p string, i Info, system string, history []Record) object {
+func payload(p string, i Info, system string, history []Record, tools bool) object {
 	schema := object{"type": "object", "properties": object{"code": object{"type": "string"}}, "required": []string{"code"}, "additionalProperties": false}
 	fn := object{"name": "lua", "description": "Execute Lua 5.4; print results.", "parameters": schema}
 	body := object{"model": i.Model, "stream": true}
@@ -34,24 +34,36 @@ func payload(p string, i Info, system string, history []Record) object {
 	}
 	switch p {
 	case "chat":
-		msgs = append(msgs, object{"role": "system", "content": system})
-		body["tools"] = []any{object{"type": "function", "function": fn}}
+		if tools || system != "" {
+			msgs = append(msgs, object{"role": "system", "content": system})
+		}
+		if tools {
+			body["tools"] = []any{object{"type": "function", "function": fn}}
+		}
 		body["stream_options"] = object{"include_usage": true}
 		if effort != "" {
 			body["reasoning_effort"] = effort
 		}
 	case "messages":
 		body["max_tokens"] = 8192
-		body["system"] = system
-		body["tools"] = []any{object{"name": "lua", "description": fn["description"], "input_schema": schema}}
+		if tools || system != "" {
+			body["system"] = system
+		}
+		if tools {
+			body["tools"] = []any{object{"name": "lua", "description": fn["description"], "input_schema": schema}}
+		}
 		if effort != "" {
 			body["thinking"] = object{"type": "adaptive"}
 			body["output_config"] = object{"effort": effort}
 		}
 	case "responses":
 		fn["type"] = "function"
-		body["tools"] = []any{fn}
-		body["instructions"] = system
+		if tools {
+			body["tools"] = []any{fn}
+		}
+		if tools || system != "" {
+			body["instructions"] = system
+		}
 		body["store"] = false
 		if effort != "" {
 			body["reasoning"] = object{"effort": effort, "summary": "auto"}
@@ -87,7 +99,7 @@ func payload(p string, i Info, system string, history []Record) object {
 			}
 			if r.Role == "tool" {
 				msgs = append(msgs, object{"type": "function_call_output", "call_id": r.CallID, "output": r.Text})
-			} else if r.Text != "" {
+			} else if r.Text != "" || !tools {
 				msgs = append(msgs, object{"role": r.Role, "content": r.Text})
 			}
 			for _, c := range r.Calls {
@@ -106,7 +118,7 @@ func payload(p string, i Info, system string, history []Record) object {
 					content = append(content, imageBlock(p, img))
 				}
 				blocks = append(blocks, object{"type": "tool_result", "tool_use_id": r.CallID, "content": content})
-			} else if r.Text != "" {
+			} else if r.Text != "" || !tools {
 				blocks = append(blocks, object{"type": "text", "text": r.Text})
 			}
 			for _, c := range r.Calls {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	_ "github.com/mattn/go-sqlite3"
 	"net/url"
 	"os"
@@ -116,6 +117,15 @@ func list[T any](ctx context.Context, home, q string) ([]T, error) {
 }
 func ListSessions(ctx context.Context, home string) ([]Info, error) {
 	return list[Info](ctx, home, "SELECT data FROM sessions ORDER BY updated DESC")
+}
+func lookupProvider(ctx context.Context, db *sql.DB, name string) (Provider, error) {
+	var raw []byte
+	if err := db.QueryRowContext(ctx, "SELECT data FROM providers WHERE name=?", name).Scan(&raw); err != nil {
+		return Provider{}, fmt.Errorf("provider %q: %w", name, err)
+	}
+	var p Provider
+	err := json.Unmarshal(raw, &p)
+	return p, err
 }
 func ListProviders(ctx context.Context, home string) ([]Provider, error) {
 	return list[Provider](ctx, home, "SELECT data FROM providers ORDER BY name")

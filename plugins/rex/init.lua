@@ -1,7 +1,8 @@
 -- Rex Program Status Protocol (OSC 7501), one record per Gior session.
+local gior = require("gior")
+gior.docs("rex", "Inside Rex, Gior publishes session title and lifecycle through OSC 7501 to the controlling terminal.")
 local block = os.getenv("REX_BLOCK")
 if not block or block == "" then return end
-local gior = require("gior")
 
 -- Rex expects padded base64 for text fields, not raw terminal input.
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

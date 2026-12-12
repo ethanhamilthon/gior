@@ -40,6 +40,7 @@ func retryStream(ctx context.Context, p Provider, body object, emit func(string,
 		}
 		r, u, err := streamAttempt(ctx, p, body, emit)
 		if ctx.Err() != nil {
+			emit("stream.reset", "")
 			return Record{}, Usage{}, ctx.Err()
 		}
 		if err == nil {

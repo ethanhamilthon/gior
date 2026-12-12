@@ -1,4 +1,5 @@
 local gior = require('gior')
+gior.docs("autorename", "Autorename generates a short session title from the first accepted request via gior.llm. Manual renames win; failure keeps the input title.")
 local pending
 
 gior.on('session.started', function()
