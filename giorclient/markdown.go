@@ -20,7 +20,6 @@ type markdownBuffer struct {
 	plainFence bool
 	continued  bool // next output belongs to the same block
 	nextItem   int
-	quoteBreak bool
 }
 
 func renderMarkdown(s string, width int) string {
@@ -41,18 +40,6 @@ func (b *markdownBuffer) fragments(delta string, width int, final bool) (string,
 	var out strings.Builder
 	var firstSame bool
 	drain := func(final bool) {
-		if b.quoteBreak {
-			// An explicit quoted blank may be followed by another quoted
-			// paragraph, a different block, or more quoted blanks.
-			line := clean(string(b.data))
-			marker := strings.TrimLeft(line, " ")
-			b.continued = len(line)-len(marker) <= 3 && strings.HasPrefix(marker, ">")
-			if b.continued && strings.TrimRight(marker, " \t\n") == ">" {
-				b.data = nil
-				return
-			}
-			b.quoteBreak = false
-		}
 		same := b.continued
 		if s := b.drain(width, final); s != "" {
 			if out.Len() == 0 {
@@ -130,16 +117,7 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 			}
 		case *ast.Heading, *ast.ThematicBreak:
 			done = true
-		case *ast.Blockquote:
-			done = blank
-			if _, ok := n.FirstChild().(*ast.Paragraph); ok && n.ChildCount() == 1 {
-				line := src[bytes.LastIndexByte(src[:len(src)-1], '\n')+1:]
-				if string(bytes.Trim(line, " \t\n")) == ">" {
-					done = true
-					b.quoteBreak = true
-				}
-			}
-		case *ast.Paragraph, *ext.Table:
+		case *ast.Paragraph, *ast.Blockquote, *ext.Table:
 			done = blank
 		case *ast.FencedCodeBlock:
 			// Goldmark includes every body line but excludes both fences.

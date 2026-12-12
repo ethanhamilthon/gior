@@ -166,7 +166,7 @@ func activity(elapsed time.Duration) string {
 	return timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
 func timer(symbol string, elapsed time.Duration) string {
-	return fmt.Sprintf("%s%s \x1b[1m%d sec%s", accent+"# ", symbol, elapsed/time.Second, reset)
+	return fmt.Sprintf("%s%s \x1b[1m%d sec%s", accent, symbol, elapsed/time.Second, reset)
 }
 func footer(info g.Info, w int) string {
 	model := flat(info.Model)
