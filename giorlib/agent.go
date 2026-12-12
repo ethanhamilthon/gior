@@ -28,6 +28,8 @@ type Options struct {
 }
 type Settings struct{ Provider, Model, Effort, Title string }
 type Event struct {
+	Old, New  string `json:",omitempty"`
+	Automatic bool   `json:",omitempty"`
 	Kind      string
 	SessionID string
 	TurnID    string `json:",omitempty"`
@@ -43,6 +45,8 @@ func newID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString
 // The worker exclusively owns history, Lua and the provider stream. The mutex
 // protects the inbox and the transition between steering and starting a new turn.
 type Agent struct {
+	notices        []Event
+	draining       bool
 	ctx            context.Context
 	cancel         context.CancelFunc
 	done           chan struct{}
@@ -110,6 +114,8 @@ func Start(ctx context.Context, o Options) (*Agent, <-chan Event, error) {
 			return fail(err)
 		}
 	}
+	a.tools.resumed = o.ID != ""
+	a.tools.update = a.apply
 	go a.run()
 	return a, a.events, nil
 }
@@ -191,6 +197,9 @@ func (a *Agent) idle(ctx context.Context, fn func() error) error {
 	if busy {
 		return ErrBusy
 	}
+	return a.command(ctx, fn)
+}
+func (a *Agent) command(ctx context.Context, fn func() error) error {
 	cmd := command{fn, make(chan error, 1)}
 	select {
 	case <-ctx.Done():
@@ -200,32 +209,6 @@ func (a *Agent) idle(ctx context.Context, fn func() error) error {
 	case a.commands <- cmd:
 	}
 	return <-cmd.done
-}
-func (a *Agent) Update(ctx context.Context, s Settings) error {
-	return a.idle(ctx, func() error {
-		i := a.Info()
-		if s.Provider != "" {
-			if s.Provider != i.Provider {
-				i.Model = ""
-				i.Effort = ""
-			}
-			i.Provider = s.Provider
-		}
-		if s.Model != "" {
-			i.Model = s.Model
-		}
-		if s.Title != "" {
-			i.Title = s.Title
-		}
-		if s.Effort != "" {
-			i.Effort = s.Effort
-		}
-		if err := a.commit(i); err != nil {
-			return err
-		}
-		a.emit("session.updated", "")
-		return nil
-	})
 }
 func (a *Agent) Pick(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
@@ -250,6 +233,24 @@ func (a *Agent) emit(kind, text string) {
 	if kind == "turn.finished" {
 		evt.Usage = &i.Usage
 	}
+	a.notices = append(a.notices, evt)
+	a.drain()
+}
+func (a *Agent) drain() {
+	if a.draining {
+		return
+	}
+	a.draining = true
+	defer func() { a.draining = false }()
+	for len(a.notices) > 0 {
+		evt := a.notices[0]
+		a.notices = a.notices[1:]
+		a.deliver(evt)
+	}
+}
+func (a *Agent) deliver(evt Event) {
+	i := a.Info()
+	kind := evt.Kind
 	if kind != "text.delta" && kind != "reasoning.delta" {
 		ctx := a.ctx
 		running := a.turn != "" && kind != "turn.finished" && kind != "input.rejected" && kind != "error"
@@ -298,7 +299,9 @@ func (a *Agent) run() {
 			cancel()
 			return
 		case cmd := <-a.commands:
-			cmd.done <- cmd.fn()
+			err := cmd.fn()
+			a.drain()
+			cmd.done <- err
 		case <-a.wake:
 			a.runTurn()
 		}
@@ -322,6 +325,7 @@ func (a *Agent) runTurn() {
 				break
 			}
 			i := a.Info()
+			before := i
 			if len(a.history) == 0 && i.Title == "New session" {
 				r := []rune(strings.TrimSpace(text))
 				i.Title = string(r[:min(len(r), 72)])
@@ -331,6 +335,7 @@ func (a *Agent) runTurn() {
 				unaccepted = pending[index:]
 				break
 			}
+			a.changes(before, i, true)
 			a.emit("input.accepted", text)
 		}
 		var more bool
@@ -377,10 +382,11 @@ func (a *Agent) step(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	a.emit("step.started", "")
-	r, u, err := generate(ctx, p, i, a.tools.system, a.history, a.emit)
+	r, u, err := a.stream(ctx, p, i)
 	if err != nil {
 		return false, err
 	}
+	i = a.Info()
 	i.Usage.Input += u.Input
 	i.Usage.Output += u.Output
 	i.Usage.Cached += u.Cached
@@ -394,6 +400,7 @@ func (a *Agent) step(ctx context.Context) (bool, error) {
 		a.emit("tool.finished", result.Text)
 	}
 	// A tool call and all its results must survive a crash together.
+	i.Title = a.Info().Title
 	if err = a.commit(i, batch...); err != nil {
 		return false, err
 	}

@@ -34,6 +34,8 @@ read(path,startLine=1,limit) returns text. write(path,data) creates or overwrite
 sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}. grep(pattern,{path='.',glob='*',limit=200,ignore_case=false}) returns matches (Go regexp). view(path) attaches an image. docs() returns this reference. docs("grep") and docs(name) give details.`
 
 type tools struct {
+	resumed           bool
+	update            func(Settings) (any, error)
 	plugins, repl     *lua.VM
 	home, cwd, system string
 	out               strings.Builder
@@ -56,6 +58,13 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 		clientNames = append(clientNames, name)
 	}
 	t.plugins = lua.New(func(ctx context.Context, a []any) (any, error) {
+		if len(a) == 2 && a[0] == "update" {
+			if t.update == nil {
+				return nil, errors.New("no active session")
+			}
+			m := obj(a[1])
+			return t.update(Settings{Provider: str(m["provider"]), Model: str(m["model"]), Title: str(m["title"]), Effort: str(m["effort"])})
+		}
 		if len(a) >= 2 {
 			switch a[0] {
 			case "log", "read", "write", "print", "writeout", "sh", "grep", "view":
@@ -88,11 +97,13 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 	return err
 }
 func (t *tools) notify(ctx context.Context, i Info, busy bool, e Event) {
-	var s any = infoTable(i, busy)
+	info := infoTable(i, busy)
+	info["resumed"] = t.resumed
+	var s any = info
 	if e.Kind == "session.closed" || e.Kind == "app.quit" {
 		s = nil
 	}
-	_, err := t.plugins.Run(ctx, "notify(...)", s, e.Kind, map[string]any{"kind": e.Kind, "text": e.Text, "session_id": i.ID, "turn_id": e.TurnID})
+	_, err := t.plugins.Run(ctx, "notify(...)", s, e.Kind, map[string]any{"old": e.Old, "new": e.New, "automatic": e.Automatic, "kind": e.Kind, "text": e.Text, "session_id": i.ID, "turn_id": e.TurnID})
 	if err != nil {
 		t.log(err.Error())
 	}

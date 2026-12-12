@@ -47,3 +47,8 @@ print(result.code, result.out, result.err)
 ```
 
 `write(path, text)` overwrites and creates parents. `edit(path, old, new, count)` uses literal matching and requires exactly one match by default; zero replaces all. Both are silent. `view(path)` attaches a local image to the model result, not to terminal output. Never pass credentials or confidential files to a provider unintentionally.
+### Session settings
+
+From a plugin callback, `gior.update({title='Investigate timeouts'})` persists one patch. Nonempty string fields: `provider`, `model`, `effort`, `title`. Changing provider resets omitted model and effort. Only title can change while busy. Use `pcall` for errors. `gior.session()` reflects committed changes; `resumed` at `session.started` distinguishes restored sessions.
+
+`gior.on('update.*', function(e) gior.log(e.kind..': '..e.old..' -> '..e.new) end)` receives each changed field in provider/model/effort/title order, after exact listeners like `update.title`. `e.session_id` identifies the session and `e.automatic` indicates first-input fallback. Notifications wait for the current callback to return. One `session.updated` follows a changed patch. The official autorename plugin uses a separate tool-free completion on the first accepted request and keeps the fallback on failure; skip loading it to avoid that additional request.

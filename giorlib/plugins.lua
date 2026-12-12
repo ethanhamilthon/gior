@@ -4,6 +4,18 @@ print=function(...) local t={} for i=1,select('#',...) do t[i]=tostring(select(i
 local hooks, funcs, sections, pickers = {}, {}, {}, {}
 package.path = home .. '/?.lua;' .. home .. '/plugins/?/init.lua;' .. package.path
 local gior = {home=home,plugins=plugins}
+function gior.update(patch)
+  assert(session, 'no active session')
+  assert(type(patch)=='table','expected session patch')
+  local fields={provider=true,model=true,effort=true,title=true}
+  local values={}
+  for k,v in pairs(patch) do
+    assert(fields[k], 'unknown session field: '..tostring(k))
+    assert(type(v)=='string' and v:find('%S'), 'expected nonempty '..k)
+    values[k]=v
+  end
+  session=_host('update',values)
+end
 function gior.session() return session end
 function gior.log(s) _host('log', tostring(s)) end
 function gior.system(s) table.insert(sections, s) end
@@ -25,10 +37,14 @@ function gior.load(name)
 end
 function notify(info,kind,event)
   session=info
-  for _,fn in ipairs(hooks[kind] or {}) do
+  local function dispatch(name)
+  for _,fn in ipairs(hooks[name] or {}) do
     local ok,err=pcall(fn,event)
     if not ok then gior.log(err) end
   end
+end
+  dispatch(kind)
+  if kind:match('^update%.') then dispatch('update.*') end
 end
 function collect()
   local result={}

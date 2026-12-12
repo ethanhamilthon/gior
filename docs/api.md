@@ -19,7 +19,7 @@
 | stop | Agent.Stop() | — | null, cancellation requested |
 | close | Agent.Close() | — | null, stream drained |
 
-`Info` contains ID, Title, CWD, Provider, Model, Effort and Usage (cumulative Input and Output). A provider change clears model and effort unless passed together. Set effort to `none` to omit reasoning settings. Active changes and picker callbacks require an idle worker. Start owns one session. `ErrBusy` and `ErrClosed` distinguish lifecycle errors. Close is idempotent. A second RPC start before close is rejected. Concurrent writers to the same stored ID are unsupported.
+`Info` contains ID, Title, CWD, Provider, Model, Effort and Usage (cumulative Input and Output). A provider change clears model and effort unless passed together. Set effort to `none` to omit reasoning settings. Except for title-only updates, changes and picker callbacks require an idle worker. Start owns one session. `ErrBusy` and `ErrClosed` distinguish lifecycle errors. Close is idempotent. A second RPC start before close is rejected. Concurrent writers to the same stored ID are unsupported.
 
 ## Event sequence
 
@@ -42,3 +42,8 @@ In Go, canceling the Start context closes the runtime. A Prompt context only gov
 ## Protocol details
 
 The base URL includes `/v1` when needed. Models uses GET `/models`. Chat and Responses use Bearer authentication, Messages uses `x-api-key` and `anthropic-version`. Model listing times out after 30 s; generation cancels after three minutes without a stream line. A partial tool call is never executed. Reasoning records are not replayed into a different protocol. Provider-specific capabilities, including supported reasoning levels, vary by model.
+### Session updates and stream recovery
+
+`Agent.Update` and RPC `update` commit settings together. During generation only a title can change. Changed fields produce `update.provider`, `update.model`, `update.effort`, `update.title` in that order, including implicit resets. Events carry `Old`, `New` (absent means empty), and `Automatic` for first-input titles. One `session.updated` follows; no events on failure or no-op. Starting or resuming alone is not an update.
+
+Treat step deltas as provisional until the first tool or step completion. `stream.reset` discards only the current attempt. `stream.retry` carries `Text` like `1/3` before a 1, 2 or 4 second delay. Cancellation interrupts backoff. No previous tools or accepted inputs are replayed.
