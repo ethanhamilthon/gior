@@ -48,7 +48,12 @@ func request(ctx context.Context, p Provider, path string, payload any) (io.Read
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("%s: %s", resp.Status, msg)
+		err := fmt.Errorf("%s: %s", resp.Status, msg)
+		switch resp.StatusCode {
+		case 408, 500, 502, 503, 504:
+			return nil, transient{err}
+		}
+		return nil, err
 	}
 	return resp.Body, nil
 }
@@ -72,11 +77,17 @@ func Models(ctx context.Context, p Provider) ([]string, error) {
 	return ids, nil
 }
 func generate(ctx context.Context, p Provider, i Info, system string, h []Record, emit func(string, string)) (Record, Usage, error) {
+	return sendStream(ctx, p, payload(p.Protocol, i, system, h, true), emit)
+}
+func streamAttempt(ctx context.Context, p Provider, body object, emit func(string, string)) (Record, Usage, error) {
 	path := map[string]string{"chat": "/chat/completions", "messages": "/messages", "responses": "/responses"}[p.Protocol]
+	if path == "" {
+		return Record{}, Usage{}, errors.New("unsupported provider protocol")
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	const idle = 3 * time.Minute
-	timeout := time.AfterFunc(idle, func() { cancel(errors.New("provider stream idle for 3m")) })
+	timeout := time.AfterFunc(idle, func() { cancel(transient{errors.New("provider stream idle for 3m")}) })
 	defer timeout.Stop()
 	b, err := request(ctx, p, path, payload(p.Protocol, i, system, h))
 	if err != nil {
@@ -142,13 +153,13 @@ func generate(ctx context.Context, p Provider, i Info, system string, h []Record
 		return Record{}, Usage{}, cause
 	}
 	if pending.Len() > 0 {
-		return Record{}, Usage{}, errors.New("truncated stream event")
+		return Record{}, Usage{}, transient{errors.New("truncated stream event")}
 	}
 	if err = scan.Err(); err != nil {
 		return Record{}, Usage{}, err
 	}
 	if !s.done {
-		return Record{}, Usage{}, errors.New("stream ended before completion")
+		return Record{}, Usage{}, transient{errors.New("stream ended before completion")}
 	}
 	var indexes []int
 	for k := range s.calls {

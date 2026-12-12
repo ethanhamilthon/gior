@@ -19,6 +19,8 @@ const help = `/connect add NAME chat|responses|messages BASE_URL [KEY]
 Enter send or steer · Shift+Enter or Alt+Enter newline · Esc stop · Ctrl+D quit`
 
 type ui struct {
+	provisional                      strings.Builder
+	streaming                        bool
 	reportedError                    bool
 	reasoning                        []rune
 	writingAfter                     int // Last helper operation seen when assistant text arrived.

@@ -1,0 +1,59 @@
+package giorlib
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"syscall"
+	"time"
+)
+
+type transient struct{ error }
+
+func retryable(err error) bool {
+	var temporary transient
+	var n net.Error
+	return errors.As(err, &temporary) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &n) && n.Timeout())
+}
+func providerFailure(v object) error {
+	detail := v["error"]
+	if detail == nil {
+		detail = v
+	}
+	err := fmt.Errorf("provider: %s", encoded(detail))
+	for _, item := range []object{v, obj(v["error"]), obj(obj(v["response"])["error"])} {
+		if item["code"] == "request_timeout" || item["type"] == "request_timeout" {
+			return transient{err}
+		}
+	}
+	return err
+}
+func sendStream(ctx context.Context, p Provider, body object, emit func(string, string)) (Record, Usage, error) {
+	return retryStream(ctx, p, body, emit, time.After)
+}
+func retryStream(ctx context.Context, p Provider, body object, emit func(string, string), after func(time.Duration) <-chan time.Time) (Record, Usage, error) {
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return Record{}, Usage{}, ctx.Err()
+		}
+		r, u, err := streamAttempt(ctx, p, body, emit)
+		if ctx.Err() != nil {
+			return Record{}, Usage{}, ctx.Err()
+		}
+		if err == nil {
+			return r, u, nil
+		}
+		emit("stream.reset", "")
+		if attempt == 3 || !retryable(err) {
+			return Record{}, Usage{}, err
+		}
+		emit("stream.retry", fmt.Sprintf("%d/3", attempt+1))
+		select {
+		case <-ctx.Done():
+			return Record{}, Usage{}, ctx.Err()
+		case <-after(time.Second << attempt):
+		}
+	}
+}

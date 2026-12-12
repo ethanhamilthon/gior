@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+func (m *ui) eventFrame(e g.Event) (string, bool) {
+	// Buffered text only needs a frame when the status changes to writing.
+	writing := (m.live.Len() > 0 || m.provisional.Len() > 0) && len(m.reasoning) == 0
+	operation := m.writingAfter
+	text := m.event(e)
+	switch e.Kind {
+	case "reasoning.delta":
+		return text, false // Preview updates ride the activity ticker.
+	case "text.delta":
+		return text, text != "" || !writing || operation != m.writingAfter
+	}
+	return text, true
+}
+
 func (m *ui) event(e g.Event) string {
 	if e.Kind == "input.accepted" || e.Kind == "input.rejected" {
 		if m.awaitingFirst {
@@ -21,8 +35,18 @@ func (m *ui) event(e g.Event) string {
 		}
 	}
 	switch e.Kind {
-	case "step.started", "step.finished":
+	case "stream.reset":
+		m.provisional.Reset()
 		m.reasoning = nil
+	case "stream.retry":
+		return m.message(system("Reconnecting... " + flat(e.Text)))
+	case "step.started":
+		m.streaming = true
+		m.provisional.Reset()
+		m.reasoning = nil
+	case "step.finished":
+		m.reasoning = nil
+		return m.flush()
 	case "reasoning.delta":
 		// Retain a short tail for resizing, not the full stream.
 		const limit = 4096
@@ -39,6 +63,11 @@ func (m *ui) event(e g.Event) string {
 		m.started = time.Now()
 		m.live.Reset()
 	case "text.delta":
+		if m.streaming {
+			m.reasoning = nil
+			m.provisional.WriteString(e.Text)
+			return ""
+		}
 		if e.Text != "" {
 			m.reasoning = nil
 			m.writingAfter = m.tracker.snapshot().operation
@@ -102,7 +131,15 @@ func (m *ui) reply(delta string, final bool) string {
 	}
 	return m.message(s)
 }
-func (m *ui) flush() string   { return m.reply("", true) }
+func (m *ui) flush() string {
+	// A failed attempt cannot be erased from native scrollback. Only commit
+	// its preview when the step reaches tool execution or finishes.
+	m.streaming = false
+	text := m.provisional.String()
+	m.provisional.Reset()
+	m.live.WriteString(text)
+	return m.reply(text, true)
+}
 func flat(s string) string    { return strings.Join(strings.Fields(clean(s)), " ") }
 func inline(s string) string  { return strings.NewReplacer("\n", "↵", "\t", " ").Replace(s) }
 func (m *ui) inputWidth() int { return max(1, m.width-3) }
@@ -221,6 +258,9 @@ func (m *ui) layout() ([]string, int) {
 		case preview != "":
 			prefix += "reasoning: "
 			p.current = "\x1b[3m" + previewTail(preview, w-ansi.StringWidth(prefix))
+		case m.provisional.Len() > 0:
+			prefix += "writing... "
+			p.current = previewTail(flat(m.provisional.String()), w-ansi.StringWidth(prefix))
 		case m.live.Len() > 0 && m.writingAfter == p.operation:
 			p.current = "writing..."
 		case p.current == "":

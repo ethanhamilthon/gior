@@ -166,7 +166,7 @@ func (s *stream) call(index int, id, name, args string) error {
 }
 func (s *stream) consume(v object) error {
 	if v["error"] != nil {
-		return fmt.Errorf("provider: %s", encoded(v["error"]))
+		return providerFailure(v)
 	}
 	u := obj(v["usage"])
 	if u["prompt_tokens"] != nil {
@@ -222,7 +222,7 @@ func (s *stream) consume(v object) error {
 		s.cache(obj(u["input_tokens_details"])["cached_tokens"])
 		s.done = true
 	case "response.failed", "response.incomplete", "error":
-		return fmt.Errorf("provider: %s", encoded(v))
+		return providerFailure(v)
 	case "message_start":
 		u = obj(obj(v["message"])["usage"])
 		s.usage.Input = number(u["input_tokens"]) + number(u["cache_read_input_tokens"]) + number(u["cache_creation_input_tokens"])

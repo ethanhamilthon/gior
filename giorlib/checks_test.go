@@ -41,7 +41,7 @@ func TestStreamVariants(t *testing.T) {
 						}
 						return
 					}
-				case <-time.After(time.Second * 3):
+				case <-time.After(time.Second * 9):
 					t.Fatal("timeout")
 				}
 			}

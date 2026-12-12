@@ -33,3 +33,13 @@ func TestSystemFrames(t *testing.T) {
 		}
 	}
 }
+func TestRetryPreview(t *testing.T) {
+	m := ui{width: 80}
+	var out string
+	for _, e := range []g.Event{{Kind: "step.started"}, {Kind: "text.delta", Text: "bad\n\n"}, {Kind: "stream.reset"}, {Kind: "stream.retry", Text: "1/3"}, {Kind: "text.delta", Text: "ok"}, {Kind: "step.finished"}} {
+		out += ansi.Strip(m.event(e))
+	}
+	if out != "# Reconnecting... 1/3\n\nok\n" {
+		t.Fatalf("%q", out)
+	}
+}
