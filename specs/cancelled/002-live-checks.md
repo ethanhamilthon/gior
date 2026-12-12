@@ -1,0 +1,1 @@
+Run make live using opt-in accounts; manually check long responses, clipboard and visual styling. Run the Linux artifacts on native machines and confirm GitHub Actions before release. Local TTY smoke and both Linux cross compilations passed.

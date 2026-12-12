@@ -1,0 +1,281 @@
+package giorlib
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type object = map[string]any
+
+func str(x any) string     { v, _ := x.(string); return v }
+func number(x any) int     { v, _ := x.(float64); return int(v) }
+func obj(x any) object     { v, _ := x.(object); return v }
+func items(x any) []any    { v, _ := x.([]any); return v }
+func encoded(v any) string { b, _ := json.Marshal(v); return string(b) }
+func imageBlock(proto string, img Image) object {
+	url := "data:" + img.MIME + ";base64," + img.Data
+	switch proto {
+	case "messages":
+		return object{"type": "image", "source": object{"type": "base64", "media_type": img.MIME, "data": img.Data}}
+	case "responses":
+		return object{"type": "input_image", "image_url": url}
+	}
+	return object{"type": "image_url", "image_url": object{"url": url}}
+}
+func payload(p string, i Info, system string, history []Record) object {
+	schema := object{"type": "object", "properties": object{"code": object{"type": "string"}}, "required": []string{"code"}, "additionalProperties": false}
+	fn := object{"name": "lua", "description": "Execute Lua 5.4; print results.", "parameters": schema}
+	body := object{"model": i.Model, "stream": true}
+	var msgs []any
+	effort := i.Effort
+	if effort == "none" {
+		effort = ""
+	}
+	switch p {
+	case "chat":
+		msgs = append(msgs, object{"role": "system", "content": system})
+		body["tools"] = []any{object{"type": "function", "function": fn}}
+		body["stream_options"] = object{"include_usage": true}
+		if effort != "" {
+			body["reasoning_effort"] = effort
+		}
+	case "messages":
+		body["max_tokens"] = 8192
+		body["system"] = system
+		body["tools"] = []any{object{"name": "lua", "description": fn["description"], "input_schema": schema}}
+		if effort != "" {
+			body["thinking"] = object{"type": "adaptive"}
+			body["output_config"] = object{"effort": effort}
+		}
+	case "responses":
+		fn["type"] = "function"
+		body["tools"] = []any{fn}
+		body["instructions"] = system
+		body["store"] = false
+		if effort != "" {
+			body["reasoning"] = object{"effort": effort, "summary": "auto"}
+			body["include"] = []string{"reasoning.encrypted_content"}
+		}
+	}
+	var pendingImages []any
+	for index, r := range history {
+		if r.Source != p {
+			r.Reasoning = nil
+			r.ReasoningText = ""
+		}
+		switch p {
+		case "chat":
+			m := object{"role": r.Role, "content": r.Text}
+			if r.ReasoningText != "" {
+				m["reasoning_content"] = r.ReasoningText
+			}
+			if r.Role == "tool" {
+				m["tool_call_id"] = r.CallID
+			}
+			if len(r.Calls) > 0 {
+				var calls []any
+				for _, c := range r.Calls {
+					calls = append(calls, object{"type": "function", "id": c.ID, "function": object{"name": "lua", "arguments": c.Arguments}})
+				}
+				m["tool_calls"] = calls
+			}
+			msgs = append(msgs, m)
+		case "responses":
+			for _, reason := range r.Reasoning {
+				msgs = append(msgs, reason)
+			}
+			if r.Role == "tool" {
+				msgs = append(msgs, object{"type": "function_call_output", "call_id": r.CallID, "output": r.Text})
+			} else if r.Text != "" {
+				msgs = append(msgs, object{"role": r.Role, "content": r.Text})
+			}
+			for _, c := range r.Calls {
+				msgs = append(msgs, object{"type": "function_call", "name": "lua", "arguments": c.Arguments, "call_id": c.ID})
+			}
+		case "messages":
+			role := r.Role
+			var blocks []any
+			for _, reason := range r.Reasoning {
+				blocks = append(blocks, reason)
+			}
+			if role == "tool" {
+				role = "user"
+				content := []any{object{"type": "text", "text": r.Text}}
+				for _, img := range r.Images {
+					content = append(content, imageBlock(p, img))
+				}
+				blocks = append(blocks, object{"type": "tool_result", "tool_use_id": r.CallID, "content": content})
+			} else if r.Text != "" {
+				blocks = append(blocks, object{"type": "text", "text": r.Text})
+			}
+			for _, c := range r.Calls {
+				blocks = append(blocks, object{"type": "tool_use", "id": c.ID, "name": "lua", "input": json.RawMessage(c.Arguments)})
+			}
+			msgs = append(msgs, object{"role": role, "content": blocks})
+		}
+		if p != "messages" && len(r.Images) > 0 {
+			for _, img := range r.Images {
+				pendingImages = append(pendingImages, imageBlock(p, img))
+			}
+		}
+		// Chat requires all tool messages to directly follow the assistant calls.
+		if len(pendingImages) > 0 && (index+1 == len(history) || history[index+1].Role != "tool") {
+			msgs = append(msgs, object{"role": "user", "content": pendingImages})
+			pendingImages = nil
+		}
+	}
+	if p == "responses" {
+		body["input"] = msgs
+	} else {
+		body["messages"] = msgs
+	}
+	return body
+}
+
+type stream struct {
+	record   Record
+	usage    Usage
+	text     strings.Builder
+	calls    map[int]*Call
+	thinking object
+	done     bool
+	emit     func(string, string)
+}
+
+func (s *stream) delta(text string) {
+	if text != "" {
+		s.text.WriteString(text)
+		s.emit("text.delta", text)
+	}
+}
+func (s *stream) call(index int, id, name, args string) error {
+	if name != "" && name != "lua" {
+		return fmt.Errorf("unexpected tool %q", name)
+	}
+	c := s.calls[index]
+	if c == nil {
+		c = &Call{}
+		s.calls[index] = c
+	}
+	if id != "" {
+		c.ID = id
+	}
+	c.Arguments += args
+	return nil
+}
+func (s *stream) consume(v object) error {
+	if v["error"] != nil {
+		return fmt.Errorf("provider: %s", encoded(v["error"]))
+	}
+	u := obj(v["usage"])
+	if u["prompt_tokens"] != nil {
+		s.usage = Usage{Input: number(u["prompt_tokens"]), Output: number(u["completion_tokens"])}
+		s.cache(obj(u["prompt_tokens_details"])["cached_tokens"])
+	}
+	for _, choice := range items(v["choices"]) {
+		ch := obj(choice)
+		d := obj(ch["delta"])
+		if d == nil && ch["message"] != nil {
+			d = obj(ch["message"])
+			s.done = true
+		}
+		s.delta(str(d["content"]))
+		if t := str(d["reasoning_content"]); t != "" {
+			s.record.ReasoningText += t
+			s.emit("reasoning.delta", t)
+		}
+		for pos, raw := range items(d["tool_calls"]) {
+			c := obj(raw)
+			if c["index"] != nil {
+				pos = number(c["index"])
+			}
+			f := obj(c["function"])
+			if err := s.call(pos, str(c["id"]), str(f["name"]), str(f["arguments"])); err != nil {
+				return err
+			}
+		}
+		if reason := str(ch["finish_reason"]); reason == "length" || reason == "content_filter" {
+			return fmt.Errorf("response stopped: %s", reason)
+		}
+		if ch["finish_reason"] != nil {
+			s.done = true
+		}
+	}
+	index := number(v["index"])
+	switch v["type"] {
+	case "response.output_text.delta":
+		s.delta(str(v["delta"]))
+	case "response.reasoning_summary_text.delta":
+		s.emit("reasoning.delta", str(v["delta"]))
+	case "response.output_item.done":
+		c := obj(v["item"])
+		if c["type"] == "function_call" {
+			return s.call(number(v["output_index"]), str(c["call_id"]), str(c["name"]), str(c["arguments"]))
+		}
+		if c["type"] == "reasoning" {
+			s.record.Reasoning = append(s.record.Reasoning, json.RawMessage(encoded(c)))
+		}
+	case "response.completed":
+		u = obj(obj(v["response"])["usage"])
+		s.usage = Usage{Input: number(u["input_tokens"]), Output: number(u["output_tokens"])}
+		s.cache(obj(u["input_tokens_details"])["cached_tokens"])
+		s.done = true
+	case "response.failed", "response.incomplete", "error":
+		return fmt.Errorf("provider: %s", encoded(v))
+	case "message_start":
+		u = obj(obj(v["message"])["usage"])
+		s.usage.Input = number(u["input_tokens"]) + number(u["cache_read_input_tokens"]) + number(u["cache_creation_input_tokens"])
+		s.cache(u["cache_read_input_tokens"])
+	case "content_block_start":
+		c := obj(v["content_block"])
+		switch c["type"] {
+		case "tool_use":
+			return s.call(index, str(c["id"]), str(c["name"]), "")
+		case "thinking", "redacted_thinking":
+			s.thinking = c
+		case "text":
+			s.delta(str(c["text"]))
+		}
+	case "content_block_delta":
+		d := obj(v["delta"])
+		switch d["type"] {
+		case "input_json_delta":
+			return s.call(index, "", "", str(d["partial_json"]))
+		case "text_delta":
+			s.delta(str(d["text"]))
+		case "thinking_delta", "signature_delta":
+			if s.thinking != nil {
+				for _, k := range []string{"thinking", "signature"} {
+					if t := str(d[k]); t != "" {
+						s.thinking[k] = str(s.thinking[k]) + t
+						if k == "thinking" {
+							s.record.ReasoningText += t
+							s.emit("reasoning.delta", t)
+						}
+					}
+				}
+			}
+		}
+	case "content_block_stop":
+		if s.thinking != nil {
+			s.record.Reasoning = append(s.record.Reasoning, json.RawMessage(encoded(s.thinking)))
+			s.thinking = nil
+		}
+	case "message_delta":
+		if obj(v["delta"])["stop_reason"] == "max_tokens" {
+			return fmt.Errorf("message reached output limit")
+		}
+		s.usage.Output = number(u["output_tokens"])
+	case "message_stop":
+		s.done = true
+	}
+	return nil
+}
+
+func (s *stream) cache(n any) {
+	if n != nil {
+		s.usage.Cached = number(n)
+		s.usage.CacheBase = s.usage.Input
+	}
+}

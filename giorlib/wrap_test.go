@@ -1,0 +1,54 @@
+package giorlib
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestWrap(t *testing.T) {
+	dir := t.TempDir()
+	ctx := t.Context()
+	if err := os.WriteFile(filepath.Join(dir, "input"), []byte("a\nb\nc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var h tools
+	err := h.init(ctx, dir, Info{CWD: dir}, `
+ local g=require('gior')
+ assert(not pcall(g.wrap,'notRegistered',function() end))
+ g.repl_function('twice',function(x) return x*2 end)
+ g.wrap('twice',function(next,x) return next(x)+1 end)
+ g.wrap('twice',function(next,x) return next(x)*3 end)
+ g.wrap('read',function(next,path,...) return next('input',...):upper() end)
+ g.wrap('write',function(next,path,data) if path=='blocked' then return 'no' end;return next(path,data) end)
+ g.wrap('edit',function(next,...) return next(...) end)
+ g.wrap('docs',function(next,...) return next(...) end)
+ g.wrap('sh',function() error('denied') end)
+ g.wrap('print',function(next,...) return next('prefix',...) end)
+ g.wrap('io.write',function(next,...) return next(...) end)
+ `, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	if err := h.repl.Exec(ctx, `
+ assert(not package.loaded.gior and not package.loaded.client)
+ assert(twice(2)==15 and read('ignored',2,1)=='B')
+ assert(write('blocked','abc')=='no')
+ write('ok','abc');edit('ok','b','d')
+ assert(docs():find('Plugin function: twice') and not docs():find('Plugin function: read'))
+ local ok,err=pcall(sh,'false');assert(not ok and err:find('denied'))
+ print(12,nil,{1,2});io.write('done')
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if h.out.String() != "prefix\t12\tnil\t[1,2]\ndone" {
+		t.Fatal(h.out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blocked")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "ok")); err != nil || string(b) != "adc" {
+		t.Fatal(string(b), err)
+	}
+}

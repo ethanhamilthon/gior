@@ -1,0 +1,49 @@
+# Lua 5.4
+
+`GIOR_HOME/init.lua` selects plugins. The default runs each `plugins/<name>/init.lua` once per Start, in sorted order. Without the startup file the same list loads automatically. Plugin code shares a VM, separate from the model. Ordinary plugin errors go to `gior.log`. Both states have native Lua standard libraries. They are not sandboxes. Avoid blocking native operations, process exit, changing hooks or writing to stdout directly; they can block cancellation, terminate the process or corrupt RPC. Built-in `sh` supports cancellation. Relative helper paths use the session directory, unlike `io.open`.
+
+## Plugin interface
+
+Import modules in each file that uses them. Neither is a global or registered in the model REPL.
+
+```lua
+local gior = require("gior")
+local client = require("client")
+```
+
+On every Start the plugin VM registers `gior`, then `client` (empty by default), then executes the client's optional `Options.Lua` source before user startup and plugins. For optional client features check `if client.notify then ... end`. Only explicitly registered REPL functions expose plugin functionality to the model.
+
+- `gior.home`, `gior.plugins`, `gior.load(name)` — home, discovered names and entry loader.
+- `gior.log(text)`, `gior.session()` — log or get the latest session fields (`id`, `title`, `cwd`, `provider`, `model`, `effort`, `busy`). Nil after close.
+- `gior.system(text)` — append a system section at startup.
+- `gior.on(kind, fn)` — receive lifecycle and tool notifications in order, excluding text and reasoning deltas. The argument contains `kind`, `session_id`, `turn_id`, `text`. Keep callbacks short.
+- `gior.pick(function() return {label='/path'} end)` — additional picker paths.
+- `gior.repl_function(name, fn)` — register at startup. Called from the other VM with copied values; return one value. Use nil, strings, booleans, numbers, string-keyed maps or dense 1-based arrays. Cycles, userdata, mixed tables and nesting beyond 32 are unsupported. Empty tables convert as maps.
+
+## REPL middleware
+
+During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `edit`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.repl_function`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
+
+```lua
+local gior = require("gior")
+gior.wrap("read", function(next, path, ...)
+  gior.log("read: " .. path)
+  return next(path, ...)
+end)
+```
+
+Wrappers run in the plugin VM with the same one-result bridge as plugin functions. `print` arguments are formatted in the REPL before crossing the bridge. A call to `edit` counts as one operation, not additional calls to `read` and `write`. Wrappers observe helper calls, not arbitrary Lua or shell I/O; they are not a sandbox. The terminal uses `client.info` internally to track activity. Other clients need not supply it.
+
+## Model tool
+
+The tool schema accepts `{"code":"print(docs())"}`. Variables assigned without `local` persist in this active session. Return values do not print. Normal syntax/runtime errors produce a tool result; the next invocation can keep using existing globals.
+
+```lua
+print(docs('grep'))
+print(read('README.md', 1, 10))
+print(grep('func Start', {path='giorlib', glob='*.go', context=2}))
+local result = sh('go version', {timeout=10})
+print(result.code, result.out, result.err)
+```
+
+`write(path, text)` overwrites and creates parents. `edit(path, old, new, count)` uses literal matching and requires exactly one match by default; zero replaces all. Both are silent. `view(path)` attaches a local image to the model result, not to terminal output. Never pass credentials or confidential files to a provider unintentionally.
