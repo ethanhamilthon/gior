@@ -1,9 +1,7 @@
 package main
 
 import (
-	"fmt"
-
-	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +13,10 @@ type picker struct {
 	title, command, query string
 	all, matches          []choice
 	index                 int
+	dir                   string
+	dirs                  map[choice]bool
+	pluginNames           map[choice]string
+	provider              *providerMenu
 }
 
 func (m *ui) choose(title, command string, all []choice) any {
@@ -40,23 +42,44 @@ func (m *ui) selection(k key) any {
 	p := m.pick
 	switch k.name {
 	case "esc", "ctrl+c":
+		if k.name == "esc" && p.provider != nil {
+			m.pick = p.provider.parent
+			return nil
+		}
 		m.request++
 		m.pick = nil
 	case "up", "ctrl+p":
 		p.move(-1)
 	case "down", "ctrl+n":
 		p.move(1)
+	case "tab":
+		if len(p.matches) > 0 && p.dirs[p.matches[p.index]] {
+			return m.browse(p.matches[p.index].value)
+		}
 	case "enter":
 		if len(p.matches) == 0 {
 			return nil
 		}
 		selected := p.matches[p.index].value
+		if p.command == "/connect" || p.provider != nil {
+			return m.providerAction(p, selected)
+		}
 		m.pick = nil
 		if p.command == "@" {
-			if strings.ContainsAny(selected, " \t\n") {
-				selected = fmt.Sprintf("%q", selected)
+			item := p.matches[p.index]
+			label, plugin := p.pluginNames[item]
+			if !plugin {
+				label = item.label
 			}
-			m.input.InsertString("@" + selected + " ")
+			path := selected
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(m.a.Info().CWD, path)
+			}
+			if strings.HasSuffix(selected, "/") && !strings.HasSuffix(path, "/") {
+				path += "/"
+			}
+			m.input.InsertMention(label, path)
+			m.input.InsertString(" ")
 			return nil
 		}
 		cmd, err := m.submit(p.command + " " + selected)
@@ -65,6 +88,15 @@ func (m *ui) selection(k key) any {
 		}
 		return cmd
 	case "backspace":
+		if p.dir != "" && p.query == "" {
+			parent := filepath.Dir(filepath.Clean(p.dir))
+			if parent == "." {
+				parent = ""
+			} else {
+				parent += "/"
+			}
+			return m.browse(parent)
+		}
 		_, n := utf8.DecodeLastRuneInString(p.query)
 		p.query = p.query[:len(p.query)-n]
 		p.filter()
@@ -77,62 +109,54 @@ func (m *ui) selection(k key) any {
 	return nil
 }
 
-type fileChoices struct {
-	token   uint64
-	choices []choice
-	err     error
+type mentionChoices struct {
+	token       uint64
+	choices     []choice
+	dirs        map[choice]bool
+	pluginNames map[choice]string
+	err         error
 }
 
-func (m *ui) files() any {
-	m.pick = &picker{command: "@", title: "files"}
+func (m *ui) mentions() any { return m.browse("") }
+func (m *ui) browse(dir string) any {
+	m.pick = &picker{command: "@", title: "mentions", dir: dir}
 	m.request++
-	token := m.request
-	root := m.a.Info().CWD
-	ctx := m.ctx
-	agent := m.a
-	busy := m.busy
+	token, ctx, agent, busy := m.request, m.ctx, m.a, m.busy
+	root := agent.Info().CWD
 	return func() any {
-		var all []choice
-		if !busy {
-			paths, err := agent.Pick(ctx)
-			if err == nil {
-				for k, path := range paths {
-					all = append(all, choice{k + " · " + path, path})
-				}
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		res := mentionChoices{token: token, dirs: make(map[choice]bool), pluginNames: make(map[choice]string), err: err}
+		if err != nil {
+			return res
+		}
+		var files []choice
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() {
+				c := choice{name + "/", dir + name + "/"}
+				res.dirs[c] = true
+				res.choices = append(res.choices, c)
+			} else {
+				files = append(files, choice{name, dir + name})
 			}
 		}
-		sort.Slice(all, func(i, j int) bool { return all[i].label < all[j].label })
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil {
-				if path == root {
-					return err
-				}
-				return nil
-			}
-			if d.IsDir() {
-				if path != root {
-					switch d.Name() {
-					case ".git", "node_modules", "target", ".venv", "vendor":
-						return filepath.SkipDir
-					}
-				}
-				return nil
-			}
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			rel, err := filepath.Rel(root, path)
+		res.choices = append(res.choices, files...)
+		if dir == "" && !busy {
+			paths, err := agent.Mentions(ctx)
 			if err == nil {
-				all = append(all, choice{rel, rel})
+				var extra []choice
+				for k, path := range paths {
+					if path == "" {
+						continue
+					}
+					c := choice{k + " · " + path, path}
+					res.pluginNames[c] = k
+					extra = append(extra, c)
+				}
+				sort.Slice(extra, func(i, j int) bool { return extra[i].label < extra[j].label })
+				res.choices = append(res.choices, extra...)
 			}
-			if len(all) >= 20000 {
-				return filepath.SkipAll
-			}
-			return nil
-		})
-		return fileChoices{token, all, err}
+		}
+		return res
 	}
 }

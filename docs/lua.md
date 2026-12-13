@@ -17,7 +17,7 @@ On every Start the plugin VM registers `gior`, then `client` (empty by default),
 - `gior.log(text)`, `gior.session()` — log or get the latest session fields (`id`, `title`, `cwd`, `provider`, `model`, `effort`, `busy`). Nil after close.
 - `gior.system(text)` — append a system section at startup.
 - `gior.on(kind, fn)` — receive lifecycle and tool notifications in order, excluding text and reasoning deltas. The argument contains `kind`, `session_id`, `turn_id`, `text`. Keep callbacks short.
-- `gior.pick(function() return {label='/path'} end)` — additional picker paths.
+- `gior.mentions(function() return {label='/path'} end)` — additional mentions. The key is the display label; the TUI resolves relative paths against the session working directory and sends absolute paths.
 - `gior.repl_function(name, fn)` — register at startup. Called from the other VM with copied values; return one value. Use nil, strings, booleans, numbers, string-keyed maps or dense 1-based arrays. Cycles, userdata, mixed tables and nesting beyond 32 are unsupported. Empty tables convert as maps.
 
 ## Plugin events
@@ -33,13 +33,32 @@ end)
 
 Loading, registration and the REPL snapshot finish synchronously. Register hooks, exports, middleware, sources, documentation and system sections during startup only. To build topics from finalized plugin status, register `gior.snapshot_docs(function(status) ... end)` during loading and call `gior.docs` inside it. `startup.finished` is too late for registration. It is queued first, before `app.started` and `session.started`.
 
-Notifications run asynchronously in one FIFO per plugin VM, across turns. Handlers run in registration order; errors are logged and nested events join the tail. `ev.session` captures emission-time fields; `gior.session()` reads current state and returns nil after close. Turn cancellation does not cancel hooks. A slow hook can grow the in-memory queue and delay synchronous picker sources or exported REPL calls, which share the VM.
+Notifications run asynchronously in one FIFO per plugin VM, across turns. Handlers run in registration order; errors are logged and nested events join the tail. `ev.session` captures emission-time fields; `gior.session()` reads current state and returns nil after close. Turn cancellation does not cancel hooks. A slow hook can grow the in-memory queue and delay synchronous mentions or exported REPL calls, which share the VM.
 
 Shutdown queues `session.closed` then `app.quit`. Close waits for quit and all earlier work together for at most one second. On timeout the host logs, cancels interruptible work and discards pending notifications. Quit is then best effort; a blocked native call can delay VM cleanup beyond Close.
 
+## Direct completion (plugin VM only)
+
+```lua
+local gior = require('gior')
+local answer = gior.llm('What is the capital of France?')
+for _, p in ipairs(gior.providers()) do
+  if p.name == 'local' then
+    answer = gior.llm('Hello', {provider=p.name, model='qwen3:8b',
+      system='Translate into Japanese.', effort='none'})
+  end
+end
+```
+
+`gior.providers()` reads the host's current configuration each time. It returns an array sorted by name, with only `name`, `protocol`, `url`. No credentials or network discovery.
+
+`gior.llm(prompt[, opts])` takes a string and optional string fields as shown above. It returns one string; catch errors with `pcall`. Each call defaults to the latest session provider, model and effort. Switching providers requires a model. Any explicit model drops inherited effort. Explicit effort wins (`none` disables it). Only the supplied system string and prompt are sent. No session changes, history, tools, events, retries or session usage charges; provider billing still applies.
+
+Calls are synchronous and block the shared plugin VM. Avoid long requests in lifecycle callbacks. The model REPL gets neither binding unless you explicitly expose a wrapper via `gior.repl_function`.
+
 ## REPL middleware
 
-During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `edit`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.repl_function`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
+During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `encode_json`, `decode_json`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.repl_function`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
 
 ```lua
 local gior = require("gior")
@@ -50,6 +69,8 @@ end)
 ```
 
 Wrappers run in the plugin VM with the same one-result bridge as plugin functions. `print` arguments are formatted in the REPL before crossing the bridge. A call to `edit` counts as one operation, not additional calls to `read` and `write`. Wrappers observe helper calls, not arbitrary Lua or shell I/O; they are not a sandbox. The terminal uses `client.info` internally to track activity. Other clients need not supply it.
+
+Plugins may call original built-ins directly through `require('gior').helpers` (without applying wrappers).
 
 ## Model tool
 
@@ -64,6 +85,18 @@ print(result.code, result.out, result.err)
 ```
 
 `write(path, text)` overwrites and creates parents. `edit(path, old, new, count)` uses literal matching and requires exactly one match by default; zero replaces all. Both are silent. `view(path)` attaches a local image to the model result, not to terminal output. It rejects files over 2 MiB or images wider or taller than 2800 px without resizing them. Never pass credentials or confidential files to a provider unintentionally.
+Prefer Lua helpers for repository work. Use `sh` for Git, builds, tests, external programs and operations the helpers cannot express. Paths are relative to the session directory unless absolute.
+
+- `ls(path='.')` returns sorted entry names including dotfiles. Directories end in `/`.
+- `glob(pattern)` matches working-directory relative file paths (`*`, `?`, character classes, `**` for zero or more directories) and returns a sorted array. `glob` and `grep` skip `.git` directories and symlinks, not `.gitignore` matches.
+- `append(path, text)` creates missing parents and file, appending exactly the supplied bytes. `remove(path)` deletes just one file, symlink or empty directory. Neither prints output.
+- `grep(pattern, opts)` searches lines with a Go regexp, returning `path:line:text` lines. `path` accepts a file, directory or ordered list (default `.`). Overlapping roots do not duplicate files. `glob` accepts one pattern or alternatives; patterns without `/` match basenames, others match relative to each root. `ignore_case=true` enables case folding. `before` and `after` override `context` independently. `files_only=true` returns an array of matching paths instead. `limit` defaults to 200 matches (or files) across all roots.
+- `encode_json(value)` returns JSON text. `decode_json(text)` returns Lua values. JSON null is the sentinel `decode_json('null')`, not `nil`. Empty Lua tables encode as objects; use `decode_json('[]')` for an empty array. Decoded integers must fit signed 64 bits. Cyclic, sparse or mixed-key tables raise errors.
+
+```lua
+local files = grep('TODO', {path={'giorlib','giorclient'}, glob={'*.go','*.lua'}, files_only=true})
+print(encode_json(files))
+```
 ### Session settings
 
 From a plugin callback, `gior.update({title='Investigate timeouts'})` persists one patch. Nonempty string fields: `provider`, `model`, `effort`, `title`. Changing provider resets omitted model and effort. Only title can change while busy. Add `if_title=ev.session.title` to skip a delayed patch if the title has since changed. Use `pcall` for errors. `gior.session()` reflects committed changes; `resumed` at `session.started` distinguishes restored sessions.

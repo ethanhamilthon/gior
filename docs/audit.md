@@ -9,7 +9,7 @@ Compared with the Rust runtime, RPC method table, prompts, helper definitions, T
 | Streaming | Replay tests cover chat, responses and messages with actual Lua and a second model request. Tests cover split SSE data, CRLF, JSON chat, malformed/truncated replies and stop reasons. Real accounts are opt-in. |
 | REPL | Separate Lua states; native cancellation hook, process-group cancellation for sh. Helpers include docs and view. Error recovery preserves globals. Native crashes, os.exit and arbitrary blocking C calls are not recoverable in-process; no claim of worker-process isolation. |
 | Plugins | local, skills and herdr retained; updated lifecycle names. Plugins are ordinary directories. No legacy remote-source installer or Rust plugin ABI. |
-| Client | Native inline x/term prompt, searchable pickers, @ paths, text clipboard, history, plain text, tool previews. Not a verbatim Rust renderer: no exact diff counters, image clipboard pipeline or original key binding compatibility. |
+| Client | Native inline x/term prompt, searchable pickers, atomic mentions, text and macOS image clipboard, history, plain text, tool previews. Not a verbatim Rust renderer: no exact diff counters or original key binding compatibility. |
 | RPC | New method names map to Go; no activation IDs, no wire compatibility. |
 
 ## Local measurements

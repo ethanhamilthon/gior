@@ -12,27 +12,24 @@ import (
 	"unicode"
 )
 
-const help = `/connect add NAME chat|responses|messages BASE_URL [KEY]
-/connect [NAME] · /model [ID] · /effort LEVEL · /rename TITLE
-/new · /resume [ID] · /plugins · /pick · /quit
-@ files · /copy last answer · Ctrl+V paste · ↑↓ history
-Enter send or steer · Shift+Enter or Alt+Enter newline · Esc stop · Ctrl+D quit`
-
 type ui struct {
 	provisional                      strings.Builder
 	streaming                        bool
 	reportedError                    bool
+	images                           imageStore
 	reasoning                        []rune
 	writingAfter                     int // Last helper operation seen when assistant text arrived.
 	tracker                          *tracker
 	steering                         string
 	awaitingFirst                    bool
+	repaintInput                     bool
 	selected                         int
 	ctx                              context.Context
 	home                             string
 	a                                *g.Agent
 	events                           <-chan g.Event
 	input                            editor
+	wrapped                          composerCache
 	initial, last, draft             string
 	live                             strings.Builder
 	markdown                         markdownBuffer
@@ -40,8 +37,10 @@ type ui struct {
 	width, height, cursorRow, cursor int
 	history                          []string
 	pick                             *picker
+	form                             *providerForm
 	request                          uint64
 	busy                             bool
+	pending                          g.Settings
 	started                          time.Time
 }
 type quit struct{}
@@ -62,7 +61,25 @@ func clean(s string) string {
 func notice(action, value string) string {
 	return system(strings.TrimSpace(action + " " + flat(value)))
 }
+func (m *ui) nextProvider() string {
+	if m.pending.Provider != "" {
+		return m.pending.Provider
+	}
+	return m.a.Info().Provider
+}
 func (m *ui) change(settings g.Settings, action, value string) (any, error) {
+	if m.busy {
+		if settings.Provider != "" && settings.Provider != m.nextProvider() {
+			m.pending = g.Settings{Provider: settings.Provider}
+		}
+		if settings.Model != "" {
+			m.pending.Model = settings.Model
+		}
+		if settings.Effort != "" {
+			m.pending.Effort = settings.Effort
+		}
+		return notice("next request: "+action, value), nil
+	}
 	if err := m.a.Update(m.ctx, settings); err != nil {
 		return nil, err
 	}
@@ -75,7 +92,7 @@ func system(s string) string {
 	for strings.HasPrefix(s, "# ") {
 		s = strings.TrimPrefix(s, "# ")
 	}
-	return accent + "# " + s + reset
+	return muted + "-- " + s + reset
 }
 func line(s string) any { return system(flat(s)) }
 func newUI(ctx context.Context, o g.Options) (*ui, error) {
@@ -125,6 +142,7 @@ func (m *ui) start(o g.Options) error {
 	if m.a != nil {
 		m.a.Close()
 	}
+	m.images = imageStore{}
 	m.tracker = track
 	m.steering = ""
 	m.awaitingFirst = false
@@ -145,7 +163,7 @@ func (m *ui) start(o g.Options) error {
 }
 func (m *ui) update(msg any) any {
 	switch v := msg.(type) {
-	case fileChoices:
+	case mentionChoices:
 		if v.token != m.request || m.pick == nil || m.pick.command != "@" {
 			return nil
 		}
@@ -153,6 +171,8 @@ func (m *ui) update(msg any) any {
 			m.pick = nil
 			return line(v.err.Error())
 		}
+		m.pick.dirs = v.dirs
+		m.pick.pluginNames = v.pluginNames
 		m.pick.all = v.choices
 		m.pick.filter()
 		return nil
@@ -169,6 +189,9 @@ func (m *ui) update(msg any) any {
 		}
 		return m.choose("models", "/model", all)
 	case key:
+		if m.form != nil {
+			return m.providerKey(v)
+		}
 		if v.Paste && m.pick == nil {
 			m.input.InsertString(v.text)
 			return nil
@@ -181,8 +204,8 @@ func (m *ui) update(msg any) any {
 		}
 		switch v.name {
 		case "@":
-			if m.input.left == "" || strings.HasSuffix(m.input.left, " ") {
-				return m.files()
+			if m.input.left == "" || strings.HasSuffix(m.input.left, " ") || strings.HasSuffix(m.input.left, "\n") {
+				return m.mentions()
 			}
 		case "ctrl+p", "up", "ctrl+n", "down":
 			if v.name == "up" || v.name == "down" {
@@ -196,7 +219,7 @@ func (m *ui) update(msg any) any {
 			}
 			if len(m.history) > 0 {
 				if m.cursor == len(m.history) {
-					m.draft = m.input.Value()
+					m.draft = m.input.raw()
 				}
 				if v.name == "up" || v.name == "ctrl+p" {
 					m.cursor = max(0, m.cursor-1)
@@ -207,15 +230,18 @@ func (m *ui) update(msg any) any {
 				if m.cursor < len(m.history) {
 					text = m.history[m.cursor]
 				}
-				m.input.SetValue(text)
+				m.input = editor{left: text}
 				return nil
 			}
 		case "ctrl+d":
-			if m.input.Value() == "" {
+			if m.busy {
+				return line(g.ErrBusy.Error())
+			}
+			if m.input.raw() == "" {
 				return quit{}
 			}
 		case "esc", "ctrl+c":
-			if v.name == "ctrl+c" && m.input.Value() != "" {
+			if v.name == "ctrl+c" && m.input.raw() != "" {
 				m.input.Reset()
 				return nil
 			}
@@ -229,11 +255,18 @@ func (m *ui) update(msg any) any {
 			m.input.InsertString("\n")
 			return nil
 		case "enter":
-			text := strings.TrimSpace(m.input.Value())
+			raw := m.input.raw()
+			text := strings.TrimSpace(raw)
 			if text == "" {
 				return nil
 			}
-			steer := m.busy && !strings.HasPrefix(text, "/")
+			command := isCommand(text)
+			if !command && strings.HasPrefix(raw, "/") {
+				text = raw
+			}
+			history := text
+			text = expandFrames(text, 0)
+			steer := m.busy && !command
 			if steer && m.steering != "" {
 				return nil
 			}
@@ -241,8 +274,8 @@ func (m *ui) update(msg any) any {
 			if err != nil {
 				return line("error: " + err.Error())
 			}
-			if !strings.HasPrefix(text, "/connect") {
-				m.history = append(m.history, text)
+			if name, _, _ := strings.Cut(text, " "); name != "/connect" {
+				m.history = append(m.history, history)
 			}
 			m.cursor = len(m.history)
 			m.draft = ""
@@ -253,12 +286,7 @@ func (m *ui) update(msg any) any {
 			}
 			return cmd
 		case "ctrl+v":
-			s, err := clipboard.ReadAll()
-			if err != nil {
-				return line(err.Error())
-			}
-			m.input.InsertString(s)
-			return nil
+			return m.paste(clipboardPNG, clipboard.ReadAll)
 		}
 		m.input.edit(v)
 	}
@@ -270,15 +298,19 @@ func (m *ui) submit(text string) (any, error) {
 	arg = strings.TrimSpace(arg)
 	args := strings.Fields(arg)
 	var choices []choice
+	if m.busy {
+		switch cmd {
+		case "/resume", "/new", "/quit":
+			return nil, g.ErrBusy
+		}
+	}
 	switch cmd {
-	case "/q", "/quit", "/exit":
+	case "/quit":
 		return quit{}, nil
-	case "/help":
-		return line(help), nil
 	case "/connect":
 		if len(args) > 0 && args[0] == "add" {
 			if len(args) < 4 || len(args) > 5 {
-				return line(help), nil
+				return line("Expected /connect add NAME PROTOCOL BASE_URL [KEY]"), nil
 			}
 			p := g.Provider{Name: args[1], Protocol: args[2], URL: args[3]}
 			if len(args) > 4 {
@@ -293,19 +325,15 @@ func (m *ui) submit(text string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if arg == "" {
+			return m.providers(ps), nil
+		}
 		for _, p := range ps {
 			if p.Name == arg {
 				return m.change(g.Settings{Provider: p.Name}, "connected to", p.Name)
 			}
-			choices = append(choices, choice{p.Name + " · " + p.Protocol + " · " + p.URL, p.Name})
 		}
-		if arg != "" {
-			return nil, errors.New("unknown provider")
-		}
-		if len(choices) == 0 {
-			return line(help), nil
-		}
-		return m.choose("providers", "/connect", choices), nil
+		return nil, errors.New("unknown provider")
 	case "/model":
 		if arg != "" {
 			return m.change(g.Settings{Model: arg}, "model changed to", arg)
@@ -315,7 +343,7 @@ func (m *ui) submit(text string) (any, error) {
 			return nil, err
 		}
 		for _, p := range ps {
-			if p.Name == i.Provider {
+			if p.Name == m.nextProvider() {
 				m.request++
 				token := m.request
 				return func() any {
@@ -335,8 +363,6 @@ func (m *ui) submit(text string) (any, error) {
 			return m.choose("reasoning effort", "/effort", choices), nil
 		}
 		return m.change(g.Settings{Effort: arg}, "reasoning effort set to", arg)
-	case "/rename":
-		return m.change(g.Settings{Title: arg}, "session renamed to", arg)
 	case "/resume", "/new":
 		if cmd == "/resume" && arg == "" {
 			sessions, err := g.ListSessions(ctx, home)
@@ -359,20 +385,7 @@ func (m *ui) submit(text string) (any, error) {
 			return notice("new session", m.a.Info().ID), nil
 		}
 		return m.initial, nil
-	case "/plugins":
-		names, err := g.ListPlugins(home)
-		return line(strings.Join(names, "\n")), err
-	case "/pick":
-		return m.files(), nil
-	case "/copy":
-		if m.last == "" {
-			return nil, errors.New("no answer to copy")
-		}
-		return line("Copied answer"), clipboard.WriteAll(m.last)
 	default:
-		if strings.HasPrefix(text, "/") {
-			return line(help), nil
-		}
 		if err := m.a.Prompt(ctx, text); err != nil {
 			return nil, err
 		}

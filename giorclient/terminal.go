@@ -70,6 +70,15 @@ func nextKey(r *bufio.Reader) (key, error) {
 	if seq == "27u" {
 		return key{name: "esc"}, nil
 	}
+	// CSI-u: Ctrl or Super with Latin V or Cyrillic em. Some terminals
+	// include alternate key codes after a colon in the first field.
+	if code, mods, ok := strings.Cut(seq, ";"); ok && (mods == "5u" || mods == "9u") {
+		primary, _, _ := strings.Cut(code, ":")
+		switch primary {
+		case "118", "1084", "86", "1052":
+			return key{name: "ctrl+v"}, nil
+		}
+	}
 	if strings.HasSuffix(seq, ";5u") {
 		var n int
 		if _, err := fmt.Sscanf(seq, "%d;5u", &n); err == nil && n >= 'a' && n <= 'z' {
@@ -108,8 +117,8 @@ func (m *ui) run() error {
 		return err
 	}
 	defer term.Restore(fd, state)
-	fmt.Fprint(out, "\x1b[>1u\x1b[?2004h\x1b[6 q\x1b]12;#C4B5FD\x07")
-	defer func() { fmt.Fprint(out, m.clearPrompt(), "\x1b[<u\x1b[0 q\x1b]112\x07\x1b[?2004l") }()
+	fmt.Fprint(out, "\x1b[>1u\x1b[?2004h\x1b[6 q")
+	defer func() { fmt.Fprint(out, m.clearPrompt(), "\x1b[<u\x1b[0 q\x1b[?2004l") }()
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
@@ -186,9 +195,10 @@ func (m *ui) run() error {
 			if !ok {
 				return nil
 			}
-			text = m.event(e)
-			if e.Kind == "reasoning.delta" {
-				goto wait // Preview updates ride the activity ticker.
+			var redraw bool
+			text, redraw = m.eventFrame(e)
+			if !redraw {
+				goto wait
 			}
 		case msg := <-messages:
 			if err, ok := msg.(error); ok {

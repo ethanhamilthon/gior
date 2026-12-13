@@ -22,7 +22,10 @@ with tempfile.TemporaryDirectory() as home:
         assert text in buf,(text,buf[-400:])
     try:
         expect(b'CTX')
-        os.write(master,b'/help\r');expect(b'/connect add')
+        os.write(master,'я'.encode());expect('я'.encode()+b'\x1b[0m')
+        os.write(master,b'\x1b[D');expect(b'\x1b[1D')
+        os.write(master,b'\x1b[C');expect(b'\x1b[1C')
+        os.write(master,b'\x7f');expect(b'\x1b[0m\x1b[1D')
         os.write(master,b'/resume\r');expect(b'New session')
         os.write(master,b'\x1b');time.sleep(.25)
         size(16,45);proc.send_signal(signal.SIGWINCH);time.sleep(.15)

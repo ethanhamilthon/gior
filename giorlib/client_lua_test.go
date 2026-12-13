@@ -19,7 +19,7 @@ func TestClientBootstrap(t *testing.T) {
 	files := map[string]string{
 		filepath.Join(home, "init.lua"): `assert(ready); require("gior").load("sample")`,
 		filepath.Join(dir, "init.lua"): `local client = require("client")
- require("gior").pick(function() return {value=client.echo(ready)} end)`,
+ require("gior").mentions(function() return {value=client.echo(ready)} end)`,
 	}
 	for path, source := range files {
 		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
@@ -36,7 +36,7 @@ func TestClientBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.ID = a.Info().ID
-	items, err := a.Pick(ctx)
+	items, err := a.Mentions(ctx)
 	a.Close()
 	if err != nil || items["value"] != "first" {
 		t.Fatal(items, err)
@@ -48,7 +48,7 @@ func TestClientBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	items, err = a.Pick(ctx)
+	items, err = a.Mentions(ctx)
 	if err != nil || items["value"] != "resumed" {
 		t.Fatal(items, err)
 	}

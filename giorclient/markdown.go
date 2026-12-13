@@ -23,8 +23,8 @@ type markdownBuffer struct {
 }
 
 func renderMarkdown(s string, width int) string {
-	var b markdownBuffer
-	return b.feed(s, width, true)
+	b := markdownBuffer{data: []byte(s)}
+	return b.drain(width, true)
 }
 
 // Parse only the uncommitted suffix. Complete lines, not transport chunks,

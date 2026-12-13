@@ -4,6 +4,14 @@ package lua
 /*
 #cgo !staticlua pkg-config: lua5.4
 #include "bridge.h"
+static const char *arrayName(void) {return "gior.array";}
+static int isArray(lua_State *L,int idx) {
+ if(!lua_getmetatable(L,idx)) return 0;
+ luaL_getmetatable(L,arrayName());
+ int same=lua_rawequal(L,-1,-2);
+ lua_pop(L,2);
+ return same;
+}
 */
 import "C"
 import (
@@ -13,6 +21,11 @@ import (
 	"runtime/cgo"
 	"unsafe"
 )
+
+// Null preserves JSON null in tables, where Lua nil would delete the key.
+type Null struct{}
+
+func (Null) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
 type Host func(context.Context, []any) (any, error)
 type VM struct {
@@ -47,8 +60,12 @@ func push(l *C.lua_State, v any) {
 		C.lua_pushinteger(l, C.lua_Integer(x))
 	case int64:
 		C.lua_pushinteger(l, C.lua_Integer(x))
+	case Null:
+		C.lua_pushlightuserdata(l, nil)
 	case []any:
 		C.lua_createtable(l, C.int(len(x)), 0)
+		C.luaL_newmetatable(l, C.arrayName())
+		C.lua_setmetatable(l, -2)
 		for i, val := range x {
 			push(l, val)
 			C.lua_rawseti(l, -2, C.lua_Integer(i+1))
@@ -66,6 +83,10 @@ func push(l *C.lua_State, v any) {
 }
 func value(l *C.lua_State, i C.int, depth int, seen map[unsafe.Pointer]bool) (any, error) {
 	switch C.lua_type(l, i) {
+	case C.LUA_TLIGHTUSERDATA:
+		if C.lua_touserdata(l, i) == nil {
+			return Null{}, nil
+		}
 	case C.LUA_TNIL:
 		return nil, nil
 	case C.LUA_TBOOLEAN:
@@ -90,6 +111,7 @@ func value(l *C.lua_State, i C.int, depth int, seen map[unsafe.Pointer]bool) (an
 		m := map[string]any{}
 		n := int(C.lua_rawlen(l, idx))
 		a := make([]any, n)
+		count := 0
 		C.lua_pushnil(l)
 		for C.lua_next(l, idx) != 0 {
 			k, err := value(l, -2, depth+1, seen)
@@ -107,15 +129,19 @@ func value(l *C.lua_State, i C.int, depth int, seen map[unsafe.Pointer]bool) (an
 				if key < 1 || key > int64(n) {
 					return nil, errors.New("sparse array")
 				}
+				count++
 				a[key-1] = val
 			default:
 				return nil, errors.New("invalid key")
 			}
 			C.lua_settop(l, -2)
 		}
-		if n > 0 {
+		if n > 0 || (len(m) == 0 && C.isArray(l, idx) != 0) {
 			if len(m) > 0 {
 				return nil, errors.New("mixed table")
+			}
+			if count != n {
+				return nil, errors.New("sparse array")
 			}
 			return a, nil
 		}

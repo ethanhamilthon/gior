@@ -3,7 +3,7 @@ local docs, status = {}, {}
 for _,name in ipairs(plugins) do status[name]='skipped' end
 local builtin, reserved = helpers(function() return help end, docs)
 print=function(...) local t={} for i=1,select('#',...) do t[i]=tostring(select(i,...)) end _host('log',table.concat(t,'\t')) end
-local hooks, funcs, sections, pickers = {}, {}, {}, {}
+local hooks, funcs, sections, mention_sources = {}, {}, {}, {}
 package.path = home .. '/?.lua;' .. home .. '/plugins/?/init.lua;' .. package.path
 local gior = {home=home,plugins=plugins,helpers=builtin}
 local builders = {}
@@ -16,6 +16,7 @@ function gior.docs(name,text)
   assert(not reserved[name] and not docs[name], 'duplicate documentation topic: '..name)
   docs[name]=text
 end
+function gior.providers() return _host('providers') end
 function gior.llm(prompt, opts)
   assert(type(prompt)=='string', 'expected string prompt')
   if opts==nil then opts={} end
@@ -54,7 +55,7 @@ function gior.on(kind, fn)
   hooks[kind] = hooks[kind] or {}
   table.insert(hooks[kind], fn)
 end
-function gior.pick(fn) registering(); table.insert(pickers, fn) end
+function gior.mentions(fn) registering(); table.insert(mention_sources, fn) end
 function gior.repl_function(name, fn) registering(); funcs[name]=fn end
 function gior.wrap(name, fn)
   registering()
@@ -80,9 +81,9 @@ function notify(event)
   dispatch(kind)
   if kind:match('^update%.') then dispatch('update.*') end
 end
-function collect()
+function collect_mentions()
   local result={}
-  for _,fn in ipairs(pickers) do
+  for _,fn in ipairs(mention_sources) do
     local ok,items=pcall(fn)
     if ok then for k,v in pairs(items or {}) do result[k]=v end else gior.log(items) end
   end

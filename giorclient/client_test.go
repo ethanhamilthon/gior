@@ -16,7 +16,7 @@ import (
 
 func TestRPC(t *testing.T) {
 	var in, out bytes.Buffer
-	for i, method := range []string{"listSessions", "listPlugins", "start", "info", "stop", "close", "start", "close"} {
+	for i, method := range []string{"listSessions", "listPlugins", "start", "info", "mentions", "stop", "close", "start", "close"} {
 		fmt.Fprintf(&in, `{"jsonrpc":"2.0","method":%q,"id":%d}`+"\n", method, i)
 	}
 	if err := serve(t.Context(), g.Options{Home: t.TempDir()}, &in, &out); err != nil {
@@ -45,10 +45,43 @@ func TestRPC(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	if replies != 8 {
+	if replies != 9 {
 		t.Fatal(replies)
 	}
 }
+func TestRPCInvalidInputAndEOF(t *testing.T) {
+	in := strings.NewReader(`not-json
+{"jsonrpc":"2.0","id":true,"method":"start"}
+{"jsonrpc":"2.0","id":"x","method":"start","params":null}
+{"jsonrpc":"2.0","id":2,"method":"pick"}
+{"jsonrpc":"2.0","method":"unknown"}
+{"jsonrpc":"2.0","id":3,"method":"start"}
+{"jsonrpc":"2.0","method":"stop"}
+`)
+	var out bytes.Buffer
+	if err := serve(t.Context(), g.Options{Home: t.TempDir()}, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	dec := json.NewDecoder(&out)
+	for dec.More() {
+		var r struct {
+			ID     json.RawMessage
+			Error  rpcError
+			Method string
+		}
+		if err := dec.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Method != "event" {
+			got = append(got, fmt.Sprintf("%s:%d", r.ID, r.Error.Code))
+		}
+	}
+	if strings.Join(got, " ") != `null:-32700 null:-32600 "x":-32602 2:-32601 3:0` {
+		t.Fatal(got)
+	}
+}
+
 func TestCommands(t *testing.T) {
 	ctx := t.Context()
 	o := g.Options{Home: t.TempDir()}
@@ -58,12 +91,12 @@ func TestCommands(t *testing.T) {
 	}
 	defer func() { m.a.Close() }()
 	id := m.a.Info().ID
-	for _, cmd := range []string{"/connect add demo chat http://localhost:1234/v1 KEY", "/model demo-model", "/effort high", "/rename saved title", "/new", "/resume " + id} {
+	for _, cmd := range []string{"/connect add demo chat http://localhost:1234/v1 KEY", "/model demo-model", "/effort high", "/new", "/resume " + id} {
 		if _, err := m.submit(cmd); err != nil {
 			t.Fatalf("%s: %v", cmd, err)
 		}
 	}
-	if !strings.Contains(promptText(m), "demo-model") || m.a.Info().Title != "saved title" {
+	if !strings.Contains(promptText(m), "demo-model") || m.a.Info().Effort != "high" {
 		t.Fatal(m.a.Info())
 	}
 }
@@ -89,13 +122,13 @@ func TestPickersAndHistory(t *testing.T) {
 		t.Fatal(promptText(m))
 	}
 	press("enter")
-	if m.input.Value() != "@sample.go " {
+	if m.input.Value() != "@"+filepath.Join(dir, "sample.go")+" " {
 		t.Fatal(m.input.Value())
 	}
-	m.input.SetValue("/help")
+	m.input.SetValue("/effort low")
 	press("enter")
 	press("up")
-	if m.input.Value() != "/help" {
+	if m.input.Value() != "/effort low" {
 		t.Fatal(m.input.Value())
 	}
 	m.input.Reset()
@@ -129,7 +162,7 @@ func TestInline(t *testing.T) {
 		t.Fatal(promptText(m))
 	}
 	m.update(key{name: "tab"})
-	if m.input.Value() != "/model " {
+	if m.input.Value() != "/mo" {
 		t.Fatal(m.input.Value())
 	}
 	m.input.SetValue("hello\n世界")

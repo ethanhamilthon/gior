@@ -15,11 +15,24 @@
 | info | Agent.Info() | — | Info |
 | update | Agent.Update(ctx, Settings) | nonempty Provider, Model, Effort, Title fields | null |
 | prompt | Agent.Prompt(ctx, text) | Text | null on queueing |
-| pick | Agent.Pick(ctx) | — | plugin label → path map |
+| mentions | Agent.Mentions(ctx) | — | plugin label → path map |
 | stop | Agent.Stop() | — | null, cancellation requested |
 | close | Agent.Close() | — | null, stream drained |
 
-`Info` contains ID, Title, CWD, Provider, Model, Effort and Usage (cumulative Input and Output). A provider change clears model and effort unless passed together. Set effort to `none` to omit reasoning settings. Except for title-only updates, changes and picker callbacks require an idle worker. Start owns one session. `ErrBusy` and `ErrClosed` distinguish lifecycle errors. Close is idempotent. A second RPC start before close is rejected. Concurrent writers to the same stored ID are unsupported.
+`Info` contains ID, Title, CWD, Provider, Model, Effort and Usage (cumulative Input and Output). A provider change clears model and effort unless passed together. Set effort to `none` to omit reasoning settings. Except for title-only updates, changes and mention callbacks require an idle worker. Start owns one session. `ErrBusy` and `ErrClosed` distinguish lifecycle errors. Close is idempotent. A second RPC start before close is rejected. Concurrent writers to the same stored ID are unsupported.
+
+## Direct completion (Go only)
+
+```go
+text, usage, err := giorlib.Complete(ctx, prompt, giorlib.CompletionOptions{
+    Home: home, Provider: "local", Model: "qwen3:8b",
+    System: "Translate into Japanese.", Effort: "none",
+})
+```
+
+`Complete(context.Context, string, CompletionOptions) (string, Usage, error)` requires a home, configured provider name and model. All option fields are strings. Empty `System` omits instructions; empty `Effort` or `none` omits effort controls. It sends one user message through the configured chat, messages or responses adapter and returns untrimmed assistant text and per-request usage. No tools, history, sessions, events, retries or model discovery. Cancellation, provider failures and unexpected tool calls return an error without partial text. The agent stream idle timeout applies.
+
+`Usage.Cached / Usage.CacheBase` measures cache hits over input tokens with known cache usage. Explicit zero hits count; missing reports do not contribute to either sum. Chat and responses input counts already include hits; messages input adds cache reads and writes. Session totals persist across resume. A new session starts without totals, but the provider may already have cached a shared prefix on the first request.
 
 ## Event sequence
 

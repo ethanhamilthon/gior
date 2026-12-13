@@ -37,6 +37,16 @@ func (s *rpcServer) close() {
 		s.a = nil
 	}
 }
+
+// The decoder has already validated the JSON syntax.
+func validID(id json.RawMessage) bool {
+	if len(id) == 0 {
+		return true
+	}
+	c := id[0]
+	return c == '"' || c == 'n' || c == '-' || c >= '0' && c <= '9'
+}
+
 func serve(ctx context.Context, o g.Options, in io.Reader, out io.Writer) error {
 	s := rpcServer{ctx: ctx, opts: o, enc: json.NewEncoder(out)}
 	defer s.close()
@@ -51,11 +61,16 @@ func serve(ctx context.Context, o g.Options, in io.Reader, out io.Writer) error 
 		case !json.Valid(lines.Bytes()):
 			code = -32700
 			err = errors.New("parse error")
-		case json.Unmarshal(lines.Bytes(), &r) != nil || r.JSONRPC != "2.0" || r.Method == "":
+		case json.Unmarshal(lines.Bytes(), &r) != nil || r.JSONRPC != "2.0" || r.Method == "" || !validID(r.ID):
+			r.ID = nil
 			code = -32600
 			err = errors.New("invalid request")
 		default:
-			result, err = s.call(r)
+			if len(r.Params) > 0 && r.Params[0] != '{' {
+				code, err = -32602, errors.New("expected named params")
+			} else {
+				result, err = s.call(r)
+			}
 			if len(r.ID) == 0 {
 				continue
 			}
@@ -152,7 +167,7 @@ func (s *rpcServer) call(r request) (any, error) {
 	case "close":
 		s.close()
 		return nil, nil
-	case "info", "prompt", "stop", "update", "pick":
+	case "info", "prompt", "stop", "update", "mentions":
 		if s.a == nil {
 			return nil, g.ErrClosed
 		}
@@ -170,6 +185,6 @@ func (s *rpcServer) call(r request) (any, error) {
 	case "update":
 		return nil, s.a.Update(ctx, g.Settings{Title: p.Title, Provider: p.Provider, Model: p.Model, Effort: p.Effort})
 	default:
-		return s.a.Pick(ctx)
+		return s.a.Mentions(ctx)
 	}
 }

@@ -24,7 +24,10 @@ func TestActivityAndSteering(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			args, _ := json.Marshal(map[string]string{"code": `write('x','a\nb\n');edit('x','b','c\nd');assert(not pcall(edit,'x','missing','something'));print(read('x'),docs('grep'));assert(not pcall(read,'missing'))`})
+			args, _ := json.Marshal(map[string]string{"code": `write('x','a\nb\n');edit('x','b','c\nd');assert(not pcall(edit,'x','missing','something'));print(read('x'),docs('grep'));assert(not pcall(read,'missing'))
+assert(#ls()>0 and glob('x')[1]=='x')
+append('x','e\n'); remove('x')
+assert(decode_json(encode_json('private'))=='private')`})
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"lua","arguments":%q}}]}}]}`+"\n\n", args)
 		} else {
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
@@ -69,25 +72,41 @@ func TestActivityAndSteering(t *testing.T) {
 			}
 		}
 	}
-	send("hello")
-	wait("input.accepted")
-	send("adjust")
+	m.input.InsertMention("guide", "/docs/guide.md")
 	m.update(key{name: "enter"})
-	if m.input.Value() != "adjust" || !strings.Contains(ansi.Strip(promptText(m)), " sec · steering...") || len(m.history) != 2 {
+	if e := wait("input.accepted"); e.Text != "@/docs/guide.md" {
+		t.Fatal(e.Text)
+	}
+	m.input.InsertString("adjust ")
+	m.input.InsertMention("skill", "/docs/my skill.md")
+	m.update(key{name: "enter"})
+	m.update(key{name: "enter"})
+	if m.input.Value() != `adjust @"/docs/my skill.md"` || !strings.Contains(ansi.Strip(promptText(m)), " sec · steering...") || len(m.history) != 2 {
 		t.Fatal(m.input, m.history, promptText(m))
 	}
 	close(release)
 	if e := wait("tool.finished"); !strings.HasPrefix(e.Text, "a\nc\nd\n") {
 		t.Fatal(e.Text)
 	}
-	if p := m.tracker.snapshot(); p.current != "read: missing" || p.removed != 1 || p.added != 4 {
+	if p := m.tracker.snapshot(); p.current != "decode_json" || p.operation != 12 || p.removed != 5 || p.added != 5 {
 		t.Fatalf("%+v", p)
 	}
-	wait("input.accepted")
+	if e := wait("input.accepted"); e.Text != `adjust @"/docs/my skill.md"` {
+		t.Fatal(e.Text)
+	}
 	if m.input.Value() != "" || m.steering != "" {
 		t.Fatal(m.input)
 	}
 	wait("turn.finished")
+	m.input.InsertMention("draft", "/docs/draft")
+	m.update(key{name: "ctrl+p"})
+	if !strings.Contains(promptText(m), accent+"@skill") {
+		t.Fatal(m.input)
+	}
+	m.update(key{name: "ctrl+n"})
+	if !strings.Contains(promptText(m), accent+"@draft") {
+		t.Fatal(m.input)
+	}
 	send("again")
 	wait("turn.finished")
 	if m.tracker.snapshot() != (progress{}) {

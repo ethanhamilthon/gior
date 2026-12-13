@@ -24,7 +24,7 @@ func fixture(t *testing.T, proto string, h http.HandlerFunc) (Options, *Agent, <
 	if err := SaveProvider(ctx, dir, Provider{"test", proto, srv.URL, ""}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.repl_function('double',function(x) return x*2 end);gior.pick(function() return {hi='there'} end)`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.repl_function('double',function(x) return x*2 end);gior.mentions(function() return {hi='there'} end)`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a, ch, err := Start(ctx, o)
@@ -86,7 +86,7 @@ func TestLoop(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	p, err := a.Pick(ctx)
+	p, err := a.Mentions(ctx)
 	if err != nil || p["hi"] != "there" {
 		t.Fatal(p, err)
 	}
@@ -213,6 +213,7 @@ func TestOfficialPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("REX_BLOCK", "")
 	t.Setenv("HOME", dir)
 	a, _, err := Start(t.Context(), Options{Home: dir, CWD: dir})
 	if err != nil {
@@ -222,7 +223,7 @@ func TestOfficialPlugins(t *testing.T) {
 	if !strings.Contains(a.tools.system, "official plugin check") {
 		t.Fatal("missing project rules")
 	}
-	if _, err = a.Pick(t.Context()); err != nil {
+	if _, err = a.Mentions(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

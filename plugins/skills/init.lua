@@ -76,7 +76,7 @@ if #skills > 0 then
     .. table.concat(lines, "\n"))
 end
 
-gior.pick(function()
+gior.mentions(function()
   local files = {}
   for _, s in ipairs(discover()) do files["skill:" .. s.name] = s.path end
   return files

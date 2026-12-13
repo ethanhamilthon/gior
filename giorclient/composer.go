@@ -7,10 +7,20 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var commands = []choice{{"/connect", "choose or add a provider"}, {"/model", "switch model"}, {"/effort", "reasoning effort"}, {"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/rename", "rename the current session"}, {"/quit", "exit"}, {"/plugins", "list plugins"}, {"/pick", "pick a file"}, {"/copy", "copy the last answer"}, {"/help", "show shortcuts"}}
+var commands = []choice{{"/connect", "manage providers"}, {"/model", "switch model"}, {"/effort", "reasoning effort"}, {"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/quit", "exit"}}
+
+func isCommand(text string) bool {
+	name, _, _ := strings.Cut(text, " ")
+	for _, c := range commands {
+		if c.label == name {
+			return true
+		}
+	}
+	return false
+}
 
 func (m *ui) slash() *picker {
-	s := m.input.Value()
+	s := m.input.raw()
 	if !strings.HasPrefix(s, "/") || strings.Contains(s[1:], "/") || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
 		return nil
 	}
@@ -45,15 +55,12 @@ func (m *ui) complete(k key) bool {
 		p.move(d)
 		m.selected = p.index
 	case "tab":
-		m.input.SetValue(p.matches[p.index].label + " ")
-		m.selected = 0
+		return true
 	case "esc":
 		m.input.Reset()
 		m.selected = 0
 	case "enter":
-		if m.input.Value() != p.matches[0].label {
-			m.input.SetValue(p.matches[p.index].label)
-		}
+		m.input.SetValue(p.matches[p.index].label)
 		m.selected = 0
 		return false
 	default:
@@ -65,29 +72,28 @@ func (m *ui) complete(k key) bool {
 
 type editor struct{ left, right string }
 
-func (e editor) Value() string      { return e.left + e.right }
+func (e editor) raw() string        { return e.left + e.right }
+func (e editor) Value() string      { return expandFrames(e.raw(), 0) }
 func (e *editor) Reset()            { *e = editor{} }
 func (e *editor) SetValue(s string) { e.Reset(); e.InsertString(s) }
 func (e *editor) InsertString(s string) {
-	e.left += clean(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"))
+	s = clean(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"))
+	e.left += quoteLiteral.Replace(s)
 }
 func (e *editor) edit(k key) {
-	l, r := []rune(e.left), []rune(e.right)
 	switch k.name {
 	case "left", "backspace":
-		if len(l) > 0 {
-			if k.name == "left" {
-				e.right = string(l[len(l)-1]) + e.right
-			}
-			e.left = string(l[:len(l)-1])
+		i := previousUnit(e.left)
+		if k.name == "left" {
+			e.right = e.left[i:] + e.right
 		}
+		e.left = e.left[:i]
 	case "right", "delete", "ctrl+d":
-		if len(r) > 0 {
-			if k.name == "right" {
-				e.left += string(r[0])
-			}
-			e.right = string(r[1:])
+		i := nextUnit(e.right)
+		if k.name == "right" {
+			e.left += e.right[:i]
 		}
+		e.right = e.right[i:]
 	case "home":
 		e.move(strings.LastIndexByte(e.left, '\n') + 1)
 	case "end":
@@ -105,7 +111,7 @@ func (e *editor) edit(k key) {
 	}
 }
 func (e *editor) move(i int) {
-	s := e.Value()
+	s := e.raw()
 	e.left, e.right = s[:i], s[i:]
 }
 
@@ -116,8 +122,11 @@ type inputRow struct {
 
 // Byte offsets stay aligned with the draft: tabs occupy one cell.
 func (e editor) rows(width int) ([]inputRow, int, int) {
-	s := strings.ReplaceAll(e.Value(), "\t", " ")
-	rows := wordRows(s, width)
+	s := strings.ReplaceAll(e.raw(), "\t", " ")
+	rows := wrapRows(s, width, true)
+	for i := range rows {
+		rows[i].text = expandFrames(rows[i].text, width)
+	}
 	last := rows[len(rows)-1]
 	if ansi.StringWidth(last.text) >= width {
 		rows = append(rows, inputRow{len(s), ""})
@@ -126,12 +135,19 @@ func (e editor) rows(width int) ([]inputRow, int, int) {
 	for current > 0 && rows[current].start > len(e.left) {
 		current--
 	}
-	return rows, current, ansi.StringWidth(s[rows[current].start:len(e.left)])
+	return rows, current, ansi.StringWidth(expandFrames(s[rows[current].start:len(e.left)], width))
 }
 
 // Keep source offsets for cursor motion. Only discard the whitespace used
 // as a break; indentation and explicit newlines are part of the content.
-func wordRows(s string, width int) []inputRow {
+func wordRows(s string, width int) []inputRow { return wrapRows(s, width, false) }
+func draftCluster(s string, width int) (string, int) {
+	if n, label, _ := frame(s, width); n > 0 {
+		return s[:n], ansi.StringWidth(label)
+	}
+	return ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+}
+func wrapRows(s string, width int, draft bool) []inputRow {
 	var rows []inputRow
 	start, col, split, after := 0, 0, -1, 0
 	hasWord := false
@@ -150,7 +166,13 @@ func wordRows(s string, width int) []inputRow {
 			i += n
 			continue
 		}
-		cluster, w := ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+		var cluster string
+		var w int
+		if draft {
+			cluster, w = draftCluster(s[i:], width)
+		} else {
+			cluster, w = ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+		}
 		space := strings.TrimSpace(cluster) == ""
 		if space && hasWord {
 			split, after = i, i+len(cluster)
@@ -178,10 +200,20 @@ func (e *editor) vertical(width, delta int) bool {
 	j := i + delta
 	if j >= 0 && j < len(rows) {
 		row := rows[j]
-		if j+1 < len(rows) && row.start+len(row.text) == rows[j+1].start {
-			col = min(col, max(0, ansi.StringWidth(row.text)-1))
+		end := len(e.raw())
+		if j+1 < len(rows) {
+			end = rows[j+1].start
 		}
-		n := len(ansi.Truncate(row.text, col, ""))
+		raw := strings.ReplaceAll(e.raw()[row.start:end], "\t", " ")
+		n := 0
+		for n < len(raw) && raw[n] != '\n' {
+			unit, w := draftCluster(raw[n:], width)
+			if w > col || (n+len(unit) == len(raw) && j+1 < len(rows)) {
+				break
+			}
+			n += len(unit)
+			col -= w
+		}
 		e.move(row.start + n)
 	}
 	return true

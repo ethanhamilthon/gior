@@ -70,9 +70,16 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		}
 		t.latest.Store(&p)
 		t.path, t.before = "", ""
-		if name == "edit" || name == "write" {
+		switch name {
+		case "edit", "write", "append", "remove":
 			if !filepath.IsAbs(arg) {
 				arg = filepath.Join(cwd, arg)
+			}
+			if name == "remove" {
+				fi, err := os.Lstat(arg)
+				if err != nil || !fi.Mode().IsRegular() {
+					return nil, nil
+				}
 			}
 			if before, ok := snapshotFile(arg); ok {
 				t.path, t.before = arg, before

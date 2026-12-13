@@ -36,7 +36,7 @@ func TestMarkdownEarly(t *testing.T) {
 			t.Fatalf("%q: got %q, want %q", tc[0], got, tc[1])
 		}
 	}
-	if got := m.event(g.Event{Kind: "error", Text: "oops"}); ansi.Strip(got) != "\nunfinished\n\n# error: oops\n" || m.flush() != "" {
+	if got := m.event(g.Event{Kind: "error", Text: "oops"}); ansi.Strip(got) != "\nunfinished\n\n-- error: oops\n" || m.flush() != "" {
 		t.Fatal(got)
 	}
 }

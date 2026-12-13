@@ -27,11 +27,11 @@ func TestSystemFrames(t *testing.T) {
 		frames += d.draw(m, m.message(v))
 		frames += d.draw(m, m.event(g.Event{Kind: "turn.started"}))
 		frames += d.draw(m, m.event(g.Event{Kind: "turn.finished", Text: "stopped"}))
-		if strings.Count(frames, "# model changed to "+name) != 1 {
+		if strings.Count(frames, "-- model changed to "+name) != 1 {
 			t.Fatal(frames)
 		}
 	}
-	for _, tc := range [][3]string{{"warning", "# test", "# test"}, {"error", "bad", "# error: bad"}, {"turn.finished", "failed", ""}, {"turn.finished", "failed", "# failed"}} {
+	for _, tc := range [][3]string{{"warning", "# test", "-- test"}, {"error", "bad", "-- error: bad"}, {"turn.finished", "failed", ""}, {"turn.finished", "failed", "-- failed"}} {
 		if got := strings.TrimSpace(ansi.Strip(m.event(g.Event{Kind: tc[0], Text: tc[1]}))); got != tc[2] {
 			t.Fatalf("%q", got)
 		}
@@ -44,7 +44,7 @@ func TestStepMarkdownRetry(t *testing.T) {
 		{"text.delta", "# Head\nBody", "Head\n"},
 		{"text.delta", "\n\nunfinished", "\nBody\n"},
 		{"stream.reset", "", ""},
-		{"stream.retry", "1/3", "\n# Reconnecting... 1/3\n"},
+		{"stream.retry", "1/3", "\n-- Reconnecting... 1/3\n"},
 		{"text.delta", "ok", ""},
 		{"step.finished", "", "\nok\n"},
 		{"turn.finished", "completed", ""},
@@ -56,5 +56,44 @@ func TestStepMarkdownRetry(t *testing.T) {
 	}
 	if m.last != "ok" {
 		t.Fatalf("copied reply: %q", m.last)
+	}
+}
+func TestBusyCommands(t *testing.T) {
+	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Model: "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.a.Close()
+	m.event(g.Event{Kind: "turn.started"})
+	for _, cmd := range []string{"/new", "/resume", "/resume other", "/quit"} {
+		if _, err := m.submit(cmd); err != g.ErrBusy || m.pick != nil {
+			t.Fatal(cmd, err)
+		}
+	}
+	for _, cmd := range []string{"/connect add demo chat https://example.invalid", "/model first", "/model next", "/effort high"} {
+		if _, err := m.submit(cmd); err != nil {
+			t.Fatal(cmd, err)
+		}
+	}
+	if i := m.a.Info(); i.Model != "original" || i.Provider == "demo" || i.Effort == "high" {
+		t.Fatal(i)
+	}
+	m.event(g.Event{Kind: "turn.finished", Text: "stopped"})
+	if i := m.a.Info(); i.Model != "next" || i.Provider != "demo" || i.Effort != "high" {
+		t.Fatal(i)
+	}
+}
+
+func TestRedrawAfterMultilineSubmit(t *testing.T) {
+	m := ui{width: 40, height: 20, tracker: new(tracker)}
+	var d display
+	text := strings.Repeat("these words ", 12) + "\n\nlast line"
+	m.input.SetValue(text)
+	d.draw(&m, "")
+	m.input.Reset()
+	d.draw(&m, "")
+	frame := d.draw(&m, m.event(g.Event{Kind: "input.accepted", Text: text}))
+	if !strings.Contains(frame, "\x1b[18;1H\x1b[K"+fieldBG+spaces(39)+reset) {
+		t.Fatalf("missing input repaint: %q", frame)
 	}
 }

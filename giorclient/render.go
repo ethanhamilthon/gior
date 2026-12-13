@@ -28,7 +28,7 @@ func (m *ui) event(e g.Event) string {
 		if m.awaitingFirst {
 			m.awaitingFirst = false
 		} else if m.steering != "" && e.Text == m.steering {
-			if e.Kind == "input.accepted" && strings.TrimSpace(m.input.Value()) == m.steering {
+			if e.Kind == "input.accepted" && (m.input.Value() == m.steering || strings.TrimSpace(m.input.Value()) == m.steering) {
 				m.input.Reset()
 			}
 			m.steering = ""
@@ -78,6 +78,7 @@ func (m *ui) event(e g.Event) string {
 		m.reasoning = nil
 		return m.flush()
 	case "input.accepted":
+		m.repaintInput = true
 		return m.flush() + m.message(m.userBlock(e.Text))
 	case "input.rejected":
 		return m.flush() + m.message(system("Not sent: "+flat(e.Text)))
@@ -104,6 +105,13 @@ func (m *ui) event(e g.Event) string {
 			m.reportedError = false
 		} else if !started.IsZero() {
 			out += m.message(timer("✓", time.Since(started)) + m.tracker.snapshot().changes())
+		}
+		if m.pending != (g.Settings{}) {
+			settings := m.pending
+			m.pending = g.Settings{}
+			if err := m.a.Update(m.ctx, settings); err != nil {
+				out += m.message(system("error: " + flat(err.Error())))
+			}
 		}
 		return out
 	}
@@ -146,6 +154,17 @@ func usageValue(n int) string {
 	if n == 0 {
 		return "—"
 	}
+	if n >= 1_000_000 {
+		divisor, suffix := 1_000_000, "M"
+		if n >= 1_000_000_000 {
+			divisor, suffix = 1_000_000_000, "B"
+		}
+		whole := strconv.Itoa(n / divisor)
+		if frac := n % divisor / (divisor / 100); frac != 0 {
+			whole += strings.TrimSuffix(fmt.Sprintf(".%02d", frac), "0")
+		}
+		return whole + suffix
+	}
 	if n >= 1000 {
 		return strconv.Itoa(n/1000) + "K"
 	}
@@ -178,11 +197,11 @@ func footer(info g.Info, w int) string {
 	u := info.Usage
 	cache := "—"
 	if u.CacheBase > 0 {
-		cache = fmt.Sprintf("%.0f%%", 100*float64(u.Cached)/float64(u.CacheBase))
+		cache = strconv.Itoa(100*u.Cached/u.CacheBase) + "%"
 	}
 	stats := "↑" + usageValue(u.Input) + " ↓" + usageValue(u.Output) + " C" + cache + " CTX" + usageValue(u.Context)
 
-	if ansi.StringWidth(stats)+3 > w {
+	if ansi.StringWidth(stats) > w {
 		stats = ""
 	}
 	model = ansi.Truncate(model, max(0, w-ansi.StringWidth(stats)-1), "…")
@@ -197,17 +216,17 @@ func up(n int) string {
 
 const reset = "\x1b[0m"
 
-func field(rows []inputRow, w, pad int) []string {
-	const bg = "\x1b[48;2;32;32;32m"
+const fieldBG = "\x1b[48;2;32;32;32m"
 
-	blank := bg + spaces(w) + reset
+func field(rows []inputRow, w, pad int) []string {
+	blank := fieldBG + spaces(w) + reset
 	var lines []string
 	if pad > 0 {
 		lines = append(lines, blank)
 	}
 	for _, row := range rows {
 		s := ansi.Truncate(" "+row.text, w, "")
-		lines = append(lines, bg+s+spaces(w-ansi.StringWidth(s))+reset)
+		lines = append(lines, fieldBG+s+spaces(w-ansi.StringWidth(s))+reset)
 	}
 	if pad > 0 {
 		lines = append(lines, blank)
@@ -215,7 +234,7 @@ func field(rows []inputRow, w, pad int) []string {
 	return lines
 }
 func (m *ui) userBlock(text string) string {
-	rows, _, _ := (editor{left: clean(text)}).rows(m.inputWidth())
+	rows, _, _ := (editor{left: quoteLiteral.Replace(clean(text))}).rows(m.inputWidth())
 	return strings.Join(field(rows, max(0, m.width-1), 1), "\n") + "\n"
 }
 func previewTail(s string, width int) string {
@@ -233,18 +252,39 @@ func previewTail(s string, width int) string {
 	return s
 }
 
+type composerCache struct {
+	editor          editor
+	width, row, col int
+	rows            []inputRow
+}
+
+func (m *ui) composerRows(e editor) ([]inputRow, int, int) {
+	width := m.inputWidth()
+	if m.form != nil || m.pick != nil {
+		return e.rows(width)
+	}
+	c := &m.wrapped
+	if c.width != width || c.editor != e {
+		c.editor, c.width = e, width
+		c.rows, c.row, c.col = e.rows(width)
+	}
+	return c.rows, c.row, c.col
+}
+
 func (m *ui) layout() ([]string, int) {
 	w := max(0, m.width-1)
 	e := m.input
 	p := m.pick
-	if p == nil {
+	if m.form != nil {
+		e = m.form.display()
+	} else if p == nil {
 		p = m.slash()
 	} else if p.command == "@" {
-		e.InsertString("@" + inline(p.query))
+		e.InsertString("@" + inline(p.dir+p.query))
 	} else {
-		e = editor{left: inline(p.query)}
+		e = editor{left: quoteLiteral.Replace(inline(p.query))}
 	}
-	rows, i, col := e.rows(m.inputWidth())
+	rows, i, col := m.composerRows(e)
 	h := max(1, m.height-2)
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
@@ -274,10 +314,13 @@ func (m *ui) layout() ([]string, int) {
 	}
 	var menu []string
 	if p != nil && h >= 4 {
-		if h < 6 {
+		if h < 7 {
 			pad = 0
 		}
-		count := min(5, max(1, len(p.matches)), h-2*pad-bar-2)
+		if h >= 5 {
+			menu = append(menu, "")
+		}
+		count := min(6, max(1, len(p.matches)), h-2*pad-bar-len(menu)-2)
 		start := max(0, min(p.index-count/2, len(p.matches)-count))
 		for j := start; j < start+count; j++ {
 			label := "no matches"
@@ -290,7 +333,7 @@ func (m *ui) layout() ([]string, int) {
 			}
 			menu = append(menu, ansi.Truncate(marker+label, w, "")+reset)
 		}
-		menu = append(menu, muted+strings.Repeat("─", w)+reset)
+		menu = append(menu, "")
 	}
 	limit := h - 2*pad - bar - len(menu)
 	first := max(0, min(i-limit/2, len(rows)-limit))
@@ -317,6 +360,8 @@ type display struct {
 
 func (d *display) draw(m *ui, text string) string {
 	lines, col := m.layout()
+	repaintInput := m.repaintInput
+	m.repaintInput = false
 	// Keep the transcript anchored when the editor shrinks. New transcript
 	// rows consume the freed space before scrolling again.
 	old := d.bottom
@@ -340,6 +385,12 @@ func (d *display) draw(m *ui, text string) string {
 	d.bottom = bottom
 	row := bottom + 1 + m.cursorRow
 	resize := d.width != m.width || d.height != m.height || old+len(d.lines) != bottom+len(lines)
+	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.form == nil {
+		if frame, ok := d.inputDiff(lines, m.cursorRow, col); ok {
+			d.lines, d.col = lines, col
+			return frame
+		}
+	}
 	var b strings.Builder
 	if d.height == 0 {
 		// Reserve space below the shell without overwriting preceding output.
@@ -355,6 +406,12 @@ func (d *display) draw(m *ui, text string) string {
 	}
 	if bottom >= 2 {
 		if text != "" {
+			// Clear former prompt rows before scrolling them into the transcript.
+			if !resize {
+				for y := old + 1; y <= bottom; y++ {
+					fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K", y)
+				}
+			}
 			fmt.Fprintf(&b, "\x1b[1;%dr\x1b[%d;1H\x1b[K%s\x1b[r", bottom, min(old, bottom), strings.ReplaceAll(text, "\n", "\r\n"))
 		}
 		if resize || text != "" {
@@ -367,7 +424,9 @@ func (d *display) draw(m *ui, text string) string {
 	for i, line := range lines {
 		// Compare physical rows when the timer shifts the prompt's top edge.
 		prev := bottom + i - old
-		if resize || prev < 0 || line != d.lines[prev] {
+		// Scrolling the transcript can leave stale cells even when the
+		// empty input matches the cached row from the previous frame.
+		if resize || prev < 0 || line != d.lines[prev] || (repaintInput && i == m.cursorRow) {
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K%s", bottom+i+1, line)
 		}
 	}
@@ -377,4 +436,57 @@ func (d *display) draw(m *ui, text string) string {
 	fmt.Fprintf(&b, "\x1b[%d;%dH", row, col)
 	d.lines, d.width, d.height, d.row, d.col = lines, m.width, m.height, row, col
 	return "\x1b[?2026h" + b.String() + "\x1b[?2026l"
+}
+func horizontal(delta int) string {
+	if delta < 0 {
+		return fmt.Sprintf("\x1b[%dD", -delta)
+	}
+	if delta > 0 {
+		return fmt.Sprintf("\x1b[%dC", delta)
+	}
+	return ""
+}
+
+// Write a single run of changed cells directly, without clearing the row or
+// synchronizing a whole frame. Keep the normal renderer for complex changes.
+func (d *display) inputDiff(lines []string, i, col int) (string, bool) {
+	for j, line := range lines {
+		if i != j && line != d.lines[j] {
+			return "", false
+		}
+	}
+	old, next := d.lines[i], lines[i]
+	if old == next {
+		return horizontal(col - d.col), true
+	}
+	for _, s := range []string{old, next} {
+		if !strings.HasPrefix(s, fieldBG) || !strings.HasSuffix(s, reset) {
+			return "", false
+		}
+	}
+	old = old[len(fieldBG) : len(old)-len(reset)]
+	next = next[len(fieldBG) : len(next)-len(reset)]
+	start, x := 0, 1
+	var run string
+	for start == 0 || old != next {
+		if old == "" || next == "" || old[0] == '\x1b' || next[0] == '\x1b' {
+			return "", false
+		}
+		a, aw := ansi.FirstGraphemeCluster(old, ansi.GraphemeWidth)
+		b, bw := ansi.FirstGraphemeCluster(next, ansi.GraphemeWidth)
+		if aw != 1 || bw != 1 {
+			return "", false
+		}
+		if a != b && start == 0 {
+			start, run = x, next
+		} else if a == b && start != 0 {
+			return "", false
+		}
+		old, next = old[len(a):], next[len(b):]
+		x++
+	}
+	if start == 0 {
+		return "", false
+	}
+	return horizontal(start-d.col) + fieldBG + run[:len(run)-len(next)] + reset + horizontal(col-x), true
 }

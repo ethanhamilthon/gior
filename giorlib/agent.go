@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -215,10 +214,19 @@ func (a *Agent) submit(ctx context.Context, queue chan command, cmd command) err
 	}
 	return <-cmd.done
 }
-func (a *Agent) Pick(ctx context.Context) (map[string]string, error) {
+func (a *Agent) Mentions(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	err := a.idle(ctx, func() error {
-		v, err := awaitLua(a, func() (any, error) { return a.tools.call(a.ctx, "return collect()") })
+		// A mention source can block on a direct provider request. Honor both
+		// the caller's cancellation and shutdown of the plugin host.
+		callCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(a.ctx, cancel)
+		defer stop()
+		v, err := awaitLua(a, func() (any, error) { return a.tools.call(callCtx, "return collect_mentions()") })
+		if callCtx.Err() != nil {
+			return callCtx.Err()
+		}
 		if err != nil {
 			return err
 		}
@@ -368,14 +376,11 @@ func (a *Agent) runTurn() {
 }
 func (a *Agent) step(ctx context.Context) (bool, error) {
 	i := a.Info()
-	var raw []byte
-	if err := a.db.QueryRowContext(ctx, "SELECT data FROM providers WHERE name=?", i.Provider).Scan(&raw); err != nil {
-		return false, fmt.Errorf("provider %q: %w", i.Provider, err)
-	}
-	var p Provider
-	if err := json.Unmarshal(raw, &p); err != nil {
+	p, err := lookupProvider(ctx, a.db, i.Provider)
+	if err != nil {
 		return false, err
 	}
+
 	a.emit("step.started", "")
 	r, u, err := a.stream(ctx, p, i)
 	if err != nil {

@@ -202,7 +202,7 @@ func TestSourceWriteWithQueuedHook(t *testing.T) {
 	ctx := t.Context()
 	entered, release := make(chan struct{}), make(chan struct{})
 	a, ch, err := Start(ctx, Options{Home: t.TempDir(), Lua: `local g=require('gior')
- g.pick(function()
+ g.mentions(function()
    g.update{title='source'}
    require('client').hold()
    return {title=g.session().title}
@@ -221,7 +221,7 @@ func TestSourceWriteWithQueuedHook(t *testing.T) {
 	defer a.Close()
 	done := make(chan error, 1)
 	go func() {
-		m, err := a.Pick(ctx)
+		m, err := a.Mentions(ctx)
 		if err == nil && m["title"] != "source" {
 			err = fmt.Errorf("source saw %v", m)
 		}

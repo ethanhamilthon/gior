@@ -23,6 +23,13 @@ fi
 for plugin in "$root"/plugins/*; do
  target="$home/plugins/${plugin##*/}"
  mkdir -p "$target"
- cp "$plugin/init.lua" "$target/init.lua"
+ entry=$target/init.lua
+ baseline=$target/.init.installed
+ if [ -L "$entry" ] || { [ -e "$entry" ] && ! cmp -s "$entry" "$baseline" && ! cmp -s "$entry" "$plugin/init.lua"; }; then
+  printf 'Kept local plugin: %s\n' "$entry" >&2
+  continue
+ fi
+ cp "$plugin/init.lua" "$entry"
+ cp "$plugin/init.lua" "$baseline"
 done
 printf 'Installed %s/gior\n' "$bin"
