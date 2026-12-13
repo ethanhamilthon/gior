@@ -14,7 +14,9 @@ gior
 
 `make build` produces `bin/gior` with Lua linked statically. Both `make install` and the release installer install only `~/.local/bin/gior` (override with `PREFIX` or `BIN_DIR`). Neither touches `~/.gior`.
 
-From a local checkout, `make plugins-override` replaces the entire `~/.gior/plugins` directory with the repository's `plugins/`, **deleting local edits and extra plugins**. It respects `GIOR_HOME` and leaves `init.lua` and other data alone.
+From a local checkout, `make plugins-update` replaces only installed plugin directories whose names match directories in the repository’s `plugins/`. Local edits inside matching plugins are overwritten. It skips symlinks, leaves other plugins untouched and never installs new ones.
+
+`make plugins-override` replaces the entire `~/.gior/plugins` directory with the repository's `plugins/`, **deleting local edits and extra plugins**. It respects `GIOR_HOME` and leaves `init.lua` and other data alone.
 
 **Trust boundary:** Lua and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
 
