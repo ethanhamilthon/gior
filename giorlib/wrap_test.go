@@ -82,3 +82,9 @@ func TestStreamingGrep(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+func TestShellLimit(t *testing.T) {
+	v, err := new(tools).shell(t.Context(), "head -c 4194305 /dev/zero; echo ok >&2", nil)
+	if err != nil || obj(v)["truncated"] != true || len(str(obj(v)["out"])) != 4<<20 || obj(v)["err"] != "ok\n" || obj(v)["code"] != 0 {
+		t.Fatal(err)
+	}
+}

@@ -252,6 +252,19 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	}
 	return nil, nil
 }
+
+type shellOutput struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (o *shellOutput) Write(p []byte) (int, error) {
+	n := min(len(p), 4<<20-o.buf.Len())
+	o.buf.Write(p[:n])
+	o.truncated = o.truncated || n < len(p)
+	return len(p), nil
+}
+
 func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any, error) {
 	sec, _ := opts["timeout"].(int64)
 	if sec <= 0 {
@@ -262,7 +275,7 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 	defer cancel()
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
 	c.Dir = t.path(cwd)
-	var out, stderr bytes.Buffer
+	var out, stderr shellOutput
 	c.Stdout = &out
 	c.Stderr = &stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -275,7 +288,11 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 	if err != nil && c.ProcessState == nil {
 		return nil, err
 	}
-	return map[string]any{"out": out.String(), "err": stderr.String(), "code": c.ProcessState.ExitCode()}, nil
+	result := object{"out": out.buf.String(), "err": stderr.buf.String(), "code": c.ProcessState.ExitCode()}
+	if out.truncated || stderr.truncated {
+		result["truncated"] = true
+	}
+	return result, nil
 }
 func writeAtomic(path, data string) error {
 	info, err := os.Lstat(path)
