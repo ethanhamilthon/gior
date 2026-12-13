@@ -88,3 +88,9 @@ func TestShellLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestShellTimeout(t *testing.T) {
+	v, err := new(tools).shell(t.Context(), "printf partial; sleep 5", object{"timeout": int64(1)})
+	if err != nil || obj(v)["timeout"] != true || obj(v)["out"] != "partial" || obj(v)["code"] != 124 {
+		t.Fatal(v, err)
+	}
+}

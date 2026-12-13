@@ -32,7 +32,7 @@ Prefer native helpers over shell commands for inspection and authorized changes.
 ls(path='.') and glob('**/*.go') return entry and file arrays respectively. read(path,startLine=1,limit) returns text.
 grep(pattern,{path='.',glob='*',limit=200,ignore_case=false,context=0,before=n,after=n,files_only=false}) uses Go regexp; path/glob accept lists. Returns path:line:text or a file list. Example: print(ls('specs')); print(grep('func Start',{glob='*.go',context=2}))
 write(path,data) overwrites. append(path,data) appends. remove(path) deletes one file or empty directory. edit(path,old,new,count=1) requires exactly count literal matches (0=all).
-encode_json(value) and decode_json(text) convert JSON (null = decode_json("null")). sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}. view(path) attaches an image (max 2 MiB, 2800 px per side). docs() returns this reference; docs(name) gives details.`
+encode_json(value) and decode_json(text) convert JSON (null = decode_json("null")). sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}, plus truncated=true beyond 4 MiB per stream or timeout=true on timeout (partial output, code 124). view(path) attaches an image (max 2 MiB, 2800 px per side). docs() returns this reference; docs(name) gives details.`
 
 type tools struct {
 	dispatcher
@@ -271,6 +271,7 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 		sec = 120
 	}
 	cwd, _ := opts["cwd"].(string)
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(sec)*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
@@ -282,13 +283,17 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	c.WaitDelay = time.Second
 	err := c.Run()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if parent.Err() != nil {
+		return nil, parent.Err()
 	}
 	if err != nil && c.ProcessState == nil {
 		return nil, err
 	}
 	result := object{"out": out.buf.String(), "err": stderr.buf.String(), "code": c.ProcessState.ExitCode()}
+	if ctx.Err() == context.DeadlineExceeded {
+		result["timeout"] = true
+		result["code"] = 124
+	}
 	if out.truncated || stderr.truncated {
 		result["truncated"] = true
 	}

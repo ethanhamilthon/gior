@@ -12,7 +12,7 @@ local function helpers(help, extra)
     encode_json='encode_json(value) -> JSON text. {} is an object; decode_json("[]") makes an empty array.',
     decode_json='decode_json(text) -> Lua value. JSON null is decode_json("null"), not nil.',
     grep='grep(pattern,{path=".",glob="*",limit=200,ignore_case=false,context=0,before=n,after=n,files_only=false}) -> path:line:text or unique path array. Go regexp. path/glob accept lists; slash patterns relative to each root. before/after override context. Limit counts matches or files.',
-    sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds. No stdin.',
+    sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds; returns partial output with timeout=true and code=124. No stdin.',
     view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
     docs='print(docs()) lists helpers; print(docs("grep")) describes one.'
   }
