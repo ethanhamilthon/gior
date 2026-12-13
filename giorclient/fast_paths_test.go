@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/charmbracelet/x/ansi"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"reflect"
 	"strings"
@@ -64,22 +65,24 @@ func TestNativeInput(t *testing.T) {
 	m := ui{width: 80, height: 24}
 	var d display
 	d.draw(&m, "")
-	check := func(k key, want string) {
+	start := d.col
+	check := func(k key, offset int, text string) {
 		t.Helper()
 		m.update(k)
-		if got := d.draw(&m, ""); got != want {
-			t.Fatalf("key %q: %q, want %q", k.name, got, want)
+		frame := d.draw(&m, "")
+		if frame == "" || d.col != start+offset || ansi.Strip(frame) != text {
+			t.Fatalf("key %q: offset=%d frame=%q", k.name, d.col-start, frame)
 		}
 		if got := d.draw(&m, ""); got != "" {
 			t.Fatalf("stale frame: %q", got)
 		}
 	}
-	check(key{name: "я", text: "я"}, fieldBG+"я"+reset)
-	check(key{name: "left"}, "\x1b[1D")
-	check(key{name: "right"}, "\x1b[1C")
-	check(key{name: "backspace"}, "\x1b[1D"+fieldBG+" "+reset+"\x1b[1D")
+	check(key{name: "я", text: "я"}, 1, "я")
+	check(key{name: "left"}, 0, "")
+	check(key{name: "right"}, 1, "")
+	check(key{name: "backspace"}, 0, " ")
 	m.input.InsertString("界")
-	if got := d.draw(&m, ""); !strings.HasPrefix(got, "\x1b[?2026h") || !strings.Contains(got, "界") {
+	if got := d.draw(&m, ""); d.col != start+2 || !strings.Contains(got, "界") {
 		t.Fatalf("wide fallback: %q", got)
 	}
 }

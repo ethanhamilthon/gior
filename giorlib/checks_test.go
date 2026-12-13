@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestStreamVariants(t *testing.T) {
@@ -26,26 +25,16 @@ func TestStreamVariants(t *testing.T) {
 		{"bad", "data: {\"choices\":", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, a, ch := fixture(t, "chat", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.wire) })
-			if err := a.Prompt(t.Context(), "start"); err != nil {
-				t.Fatal(err)
-			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.wire) }))
+			defer srv.Close()
 			var b strings.Builder
-			for {
-				select {
-				case ev := <-ch:
-					if ev.Kind == "text.delta" {
-						b.WriteString(ev.Text)
-					}
-					if ev.Kind == "turn.finished" {
-						if (ev.Text == "failed") != tc.failed || b.String() != tc.want {
-							t.Fatal(ev, b.String())
-						}
-						return
-					}
-				case <-time.After(time.Second * 9):
-					t.Fatal("timeout")
+			rec, _, err := streamAttempt(t.Context(), Provider{Protocol: "chat", URL: srv.URL}, object{}, func(kind, text string) {
+				if kind == "text.delta" {
+					b.WriteString(text)
 				}
+			})
+			if (err != nil) != tc.failed || rec.Text != tc.want || b.String() != tc.want {
+				t.Fatalf("record=%q deltas=%q err=%v", rec.Text, b.String(), err)
 			}
 		})
 	}

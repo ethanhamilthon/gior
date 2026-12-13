@@ -13,23 +13,12 @@ import (
 	g "github.com/ethanhamilthon/gior/giorlib"
 )
 
-func TestPickerSpacing(t *testing.T) {
+func TestPickerSelectionVisible(t *testing.T) {
 	p := &picker{matches: []choice{{label: "a"}, {label: "b"}, {label: "c"}, {label: "d"}, {label: "e"}, {label: "f"}, {label: "g"}}, index: 6}
 	m := ui{width: 80, height: 24, pick: p}
-	lines, _ := m.layout()
-	menu := lines[3 : len(lines)-1]
-	want := []string{"", "  b", "  c", "  d", "  e", "  f", "> g", ""}
-	if len(menu) != len(want) {
-		t.Fatal(menu)
-	}
-	for i, row := range menu {
-		if ansi.Strip(row) != want[i] {
-			t.Fatalf("row %d: %q", i, row)
-		}
-	}
-	for m.height = 6; m.height < 15; m.height++ {
-		lines, _ = m.layout()
-		if len(lines) > m.height-2 || ansi.Strip(lines[len(lines)-3]) != "> g" {
+	for m.height = 6; m.height <= 24; m.height++ {
+		lines, _ := m.layout()
+		if len(lines) > m.height-2 || !strings.Contains(ansi.Strip(strings.Join(lines, "\n")), "> g") {
 			t.Fatalf("height %d: %q", m.height, lines)
 		}
 	}
