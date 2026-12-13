@@ -43,11 +43,17 @@ func TestRetryStream(t *testing.T) {
 			}
 		}, func(d time.Duration) <-chan time.Time { delays = append(delays, d); return time.After(0) })
 		srv.Close()
-		want := "[1s 2s 4s]"
-		if tc.status == 429 {
-			want = "[8s 8s 8s]"
+		for i, d := range delays {
+			base := time.Second << i
+			minDelay := base
+			if tc.status == 429 {
+				minDelay = 8 * time.Second
+			}
+			if d < minDelay || d >= minDelay+base/4 {
+				t.Fatal(tc, delays)
+			}
 		}
-		if int(count.Load()) != tc.want || (tc.status == 200) != (err == nil && rec.Text == "ok") || tc.want == 4 && (log != "1/32/33/3" || fmt.Sprint(delays) != want) {
+		if int(count.Load()) != tc.want || (tc.status == 200) != (err == nil && rec.Text == "ok") || tc.want == 4 && (log != "1/32/33/3" || len(delays) != 3) {
 			t.Fatal(tc, err, delays, log, rec)
 		}
 	}

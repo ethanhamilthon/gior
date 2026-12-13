@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"syscall"
 	"time"
@@ -54,10 +55,11 @@ func retryStream(ctx context.Context, p Provider, body object, emit func(string,
 			return Record{}, Usage{}, err
 		}
 		emit("stream.retry", fmt.Sprintf("%d/3", attempt+1))
+		base := time.Second << attempt
 		select {
 		case <-ctx.Done():
 			return Record{}, Usage{}, ctx.Err()
-		case <-after(max(temporary.delay, time.Second<<attempt)):
+		case <-after(max(temporary.delay, base) + rand.N(base/4)):
 		}
 	}
 }
