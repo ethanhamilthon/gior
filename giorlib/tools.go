@@ -3,6 +3,7 @@ package giorlib
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -210,7 +211,7 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 			return nil, err
 		}
 		if op == "write" {
-			return nil, os.WriteFile(path, []byte(data), 0644)
+			return nil, writeAtomic(path, data)
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err != nil {
@@ -257,4 +258,43 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 		return nil, err
 	}
 	return map[string]any{"out": out.String(), "err": stderr.String(), "code": c.ProcessState.ExitCode()}, nil
+}
+func writeAtomic(path, data string) error {
+	info, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if info != nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			path, err = filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+			info, err = os.Stat(path)
+			if err != nil {
+				return err
+			}
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("not a regular file: %s", path)
+		}
+	}
+	tmp := filepath.Join(filepath.Dir(path), ".gior-"+rand.Text())
+	mode := os.FileMode(0644)
+	if info != nil {
+		mode = info.Mode().Perm()
+	}
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	_, err = f.WriteString(data)
+	if err == nil && info != nil {
+		err = f.Chmod(mode)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

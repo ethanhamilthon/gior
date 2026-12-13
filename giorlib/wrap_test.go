@@ -52,3 +52,20 @@ func TestWrap(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+func TestWriteAtomic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Stat(path)
+	if err := os.Symlink(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(path+".link", "new"); err != nil {
+		t.Fatal(err)
+	}
+	now, err := os.Stat(path)
+	if err != nil || os.SameFile(old, now) || now.Mode().Perm() != 0700 {
+		t.Fatal(now, err)
+	}
+}
