@@ -35,16 +35,30 @@ jobs:
           name: gior-${{ matrix.os }}
           path: dist/*.tar.gz*
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "tag=v$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.exists.outputs.skip != 'true'
+        uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - env:
+      - if: steps.exists.outputs.skip != 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes dist/*.tar.gz*
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Gior ${{ steps.version.outputs.tag }}" --generate-notes dist/*.tar.gz*

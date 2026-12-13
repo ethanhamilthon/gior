@@ -1,8 +1,67 @@
-# Gior
+# Gior — AI Harness Engine
 
-A small AI harness with one model tool: a persistent Lua 5.4 REPL. The Go library owns the agent loop, provider streams and SQLite history. The terminal client and JSON-RPC server use the same public API. Plugins are editable Lua files.
+Gior is an open-source, low-level AI harness for coding. A single binary handles the agent loop, storage, provider integration and tool execution. Lua plugins give you full control over the context, features, agent workflow and UI. Gior is not another Claude Code or Codex. It is a tool for building the harness that fits the way you work.
 
-## Build and install
+Many current models work better with a small harness. Gior gives them that minimum: one tool, a persistent Lua 5.4 REPL. You configure the rest yourself.
+
+## Quick start
+
+1. Download the archive for your platform from the [latest release](https://github.com/ethanhamilthon/gior/releases/latest) (`darwin-arm64`, `linux-amd64` or `linux-arm64`), then verify, extract and install it:
+
+   ```sh
+   shasum -a 256 -c gior-0.0.1-darwin-arm64.tar.gz.sha256
+   tar xzf gior-0.0.1-darwin-arm64.tar.gz
+   cd gior-0.0.1-darwin-arm64
+   sh install.sh
+   ```
+
+   This installs `~/.local/bin/gior`. Make sure `~/.local/bin` is in your `PATH`. Run `gior -version` to check the version.
+
+2. (Optional) Install the official plugins from the archive:
+
+   ```sh
+   mkdir -p ~/.gior && cp -R plugins ~/.gior/
+   ```
+
+3. Run `gior`, connect a provider with `/connect` and start coding.
+
+## Plugins and Lua
+
+Gior has a small core. Everything else lives in plugins. A plugin is a plain Lua file, `~/.gior/plugins/<name>/init.lua`. The default `~/.gior/init.lua` loads every plugin in name order. Plugins can:
+
+- add text to the system prompt (`gior.system`);
+- give the model new REPL functions (`gior.repl_function`);
+- react to agent events such as `session.started`, `prompt` or `turn.finished` (`gior.on`);
+- add entries to the `@` mention picker (`gior.mentions`);
+- publish documentation the model can read with `docs()` (`gior.docs`);
+- call a model themselves (`gior.llm`).
+
+```lua
+-- ~/.gior/plugins/example/init.lua
+local gior = require("gior")
+gior.system('Use double(n) to double a number.')
+gior.repl_function('double', function(n) return n * 2 end)
+gior.on('turn.finished', function(event) gior.log(event.text) end)
+```
+
+Each session has two separate Lua 5.4 states: the model's REPL and the plugin host. REPL globals persist between tool calls in a session but not across sessions. The model works through helpers: `read`, `write`, `edit`, `grep`, `ls`, `glob`, `sh`, `view` and `docs`. Helpers resolve paths against the session working directory; native Lua file calls use the process working directory. `Stop` interrupts normal Lua loops and helper shell process groups, not arbitrary blocking native Lua calls. `gior.home`, `gior.session()` and `gior.mentions(fn)` provide the home directory, current session data and extra mentions. Plugin errors go to `gior.log`.
+
+Official plugins in [`plugins/`](plugins):
+
+| Plugin | What it does |
+| --- | --- |
+| `self` | Tells the model what Gior is and documents the installation, config and plugin API. |
+| `local` | Adds `AGENTS.md` from the working directory to the system prompt. |
+| `skills` | Discovers `~/.agents/skills/*/SKILL.md` and lists skills in the prompt and `@` picker. |
+| `autorename` | Generates a short session title from the first request. |
+| `herdr` | Reports session state to Herdr when running inside a Herdr pane. |
+| `rex` | Reports the session title and working/idle state to Rex via OSC 7501. |
+
+From a source checkout, `make plugins-update` refreshes installed plugins that match the repository's `plugins/` (local edits in those plugins are overwritten). `make plugins-override` replaces the entire `~/.gior/plugins` directory, **deleting local edits and extra plugins**. Both respect `GIOR_HOME`. See [Lua and plugins](docs/lua.md) for the full reference.
+
+**Trust boundary:** Lua and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
+
+## Build from source
 
 Requires Go 1.24.2 or later, a C compiler, `pkg-config` and the Lua 5.4 headers and static library. On macOS install the Xcode command line tools and `brew install lua@5.4 pkgconf`. On Debian/Ubuntu install `build-essential pkg-config liblua5.4-dev` and a current Go toolchain.
 
@@ -13,12 +72,6 @@ gior
 ```
 
 `make build` produces `bin/gior` with Lua linked statically. Both `make install` and the release installer install only `~/.local/bin/gior` (override with `PREFIX` or `BIN_DIR`). Neither touches `~/.gior`.
-
-From a local checkout, `make plugins-update` replaces only installed plugin directories whose names match directories in the repository’s `plugins/`. Local edits inside matching plugins are overwritten. It skips symlinks, leaves other plugins untouched and never installs new ones.
-
-`make plugins-override` replaces the entire `~/.gior/plugins` directory with the repository's `plugins/`, **deleting local edits and extra plugins**. It respects `GIOR_HOME` and leaves `init.lua` and other data alone.
-
-**Trust boundary:** Lua and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
 
 ## First conversation
 
@@ -55,25 +108,6 @@ One `Start` owns one session. Drain its ordered event channel continuously. `Pro
 
 The activity row starts with `thinking...`, keeps the latest helper visible until another helper or streamed reply (`writing...`) replaces it, and shows line counts only after `edit` or `write` changes a file: `✳ 16 sec · +100/-1 · read: main.go`. The final timer retains the counts: `✓ 21 sec · +100/-1`. Counts accumulate per operation (not a Git diff). Shell changes are not tracked. Statistics skip binary or large files (>4 MiB or >250,000 combined newlines) and approximate large rewrites. The footer rounds abbreviated token counts to one decimal place (`↑635,4K ↓12,2K C48%/99% CTX32,1K`). Cache percentages show the session rate (only requests reporting cache data) followed by the last request rate. `—` means unavailable.
 
-## Lua
-
-Two separate Lua states live for the session: the model REPL and the plugin host. Globals persist between calls, not across `Start` calls. Use `print(docs())` for the built-in reference. The model can call `read`, `write`, `edit`, `grep`, `sh`, `view` and `docs`. Helpers resolve paths against the session working directory; native Lua file calls use the process working directory. `Stop` interrupts normal Lua loops and helper shell process groups, not arbitrary blocking native Lua calls.
-
-**Migration:** `gior` is no longer global. Add `local gior = require("gior")` to each custom startup script or plugin using it.
-
-The default `~/.gior/init.lua` loads `plugins/*/init.lua` in name order. For example, create `~/.gior/plugins/example/init.lua`:
-
-```lua
-local gior = require("gior")
-gior.system('Use double(n) to double a number.')
-gior.repl_function('double', function(n) return n * 2 end)
-gior.on('turn.finished', function(event) gior.log(event.text) end)
-```
-
-`gior.home`, `gior.session()` and `gior.mentions(fn)` provide home, current session data and extra mentions. Plugin errors go to `gior.log`. See `plugins/local` (project instructions), `plugins/skills` (skill discovery), `plugins/herdr` (pane status) and `plugins/rex` (Rex program status).
-
-Inside Rex (`REX_BLOCK` set), the Rex plugin reports the session title and working/idle state via OSC 7501 and clears the record on exit. It writes to `/dev/tty` without changing the block label.
-
 ## JSON-RPC
 
 Run `gior --rpc`. Exchange one JSON-RPC 2.0 object per line on stdin/stdout. Keep stdin open during a turn. Replies have an `id`; `event` notifications may interleave. Pass flat named parameters matching the Go fields. Set the home with `GIOR_HOME` or `-home`.
@@ -88,6 +122,7 @@ Offline methods: `listSessions`, `getSession`, `listProviders`, `saveProvider`, 
 
 ## Development
 
+The version lives in the `VERSION` file. Every push to `main` runs the checks on Linux and macOS; when `VERSION` names a version without a release yet, CI publishes `v<VERSION>` with the archives. 
 `make test` runs race-enabled tests using temporary homes and local HTTP fixtures, without API keys. `make lint` runs `go vet`; `make loc` counts Go (including tests), Lua and C (including headers) lines by directory. For direct Go commands on macOS set `PKG_CONFIG_PATH="$(brew --prefix lua@5.4)/lib/pkgconfig"` in the environment. The public library lives in `giorlib`, the native bridge in `giorlib/internal/lua`, and both clients in `giorclient`.
 ## Reference and releases
 
@@ -95,4 +130,4 @@ Offline methods: `listSessions`, `getSession`, `listProviders`, `saveProvider`, 
 - `/connect`, `/model` and `/resume` open searchable pickers. Pickers show up to six entries. Type `@` at a word boundary to browse one directory at a time, including hidden and Git-ignored entries. Plugin paths appear last. Tab opens a directory; Backspace with an empty filter goes up one level. Enter inserts a mention; Esc cancels. The composer grows with newlines and wraps long lines. Use ↑/↓ to move between rows and Ctrl+P/N for history. The draft, sent messages and assistant Markdown wrap by word. Completed Markdown blocks go straight into native scrollback without partial previews. Resumed answers use the same renderer.
 - Mentions show an accented `@filename`, `@directory/` or `@plugin-label`. Left, Right, Backspace and Delete treat each as one unit. Local history keeps mentions; typed or pasted `@text` stays literal. Sending expands mentions to `@/absolute/path` or `@"/path with spaces"` in the prompt, not binary attachments.
 - `Ctrl+V` pastes text. On macOS it checks for a clipboard image first and inserts `@image-1.png`, `@image-2.png`, etc. Files stay in a private `/var/tmp/gior-*` directory after sending and exiting. Remove them when no longer needed; the OS may clear temporary files. `Cmd+V` and the Cyrillic equivalents work when the terminal forwards the keys. If it intercepts Paste, map the shortcut to send `Ctrl+V` (hex `16`). Terminal text paste remains literal.
-- `make package` creates an archive and SHA-256 manifest under `dist/`. Verify with `shasum -a 256 -c <archive>.sha256`, extract, then run `sh install.sh` inside the extracted folder. The installer requires no Go or Lua build tools.
+- `make package` creates `dist/gior-<version>-<os>-<arch>.tar.gz` and a SHA-256 manifest. Verify with `shasum -a 256 -c <archive>.sha256`, extract, then run `sh install.sh` inside the extracted folder. The installer requires no Go or Lua build tools.

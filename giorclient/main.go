@@ -11,6 +11,8 @@ import (
 	"syscall"
 )
 
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -33,7 +35,12 @@ func run() error {
 	flag.StringVar(&o.Model, "model", "", "model ID")
 	flag.StringVar(&o.Effort, "effort", "", "reasoning effort")
 	rpc := flag.Bool("rpc", false, "JSON-RPC over stdin/stdout")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("gior", version)
+		return nil
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if *rpc || flag.Arg(0) == "rpc" {

@@ -1,6 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
 GIOR_HOME ?= $(HOME)/.gior
+VERSION := $(shell cat VERSION)
 ifeq ($(shell uname),Darwin)
 export MACOSX_DEPLOYMENT_TARGET ?= $(shell sw_vers -productVersion | cut -d. -f1,2)
 export PKG_CONFIG_PATH := $(shell brew --prefix lua@5.4)/lib/pkgconfig:$(PKG_CONFIG_PATH)
@@ -11,7 +12,7 @@ build:
 	for archive in "$$lib/liblua5.4.a" "$$lib/liblua.a"; do \
 		if test -f "$$archive"; then \
 			CGO_CFLAGS="$$(pkg-config --cflags lua5.4)"  \
-			go build -tags staticlua -trimpath -ldflags "-s -w -linkmode external -extldflags '$$archive -lm -ldl'" -o bin/gior ./giorclient; exit; \
+			go build -tags staticlua -trimpath -ldflags "-s -w -X main.version=$(VERSION) -linkmode external -extldflags '$$archive -lm -ldl'" -o bin/gior ./giorclient; exit; \
 		fi; \
 	done; echo 'Lua 5.4 static library missing' >&2; exit 1
 test:
@@ -24,7 +25,7 @@ plugins-override plugins-update:
 	@GIOR_HOME="$(GIOR_HOME)" sh scripts/$@.sh
 .PHONY: package bench live
 package: build
-	sh scripts/package.sh bin/gior $$(go env GOOS) $$(go env GOARCH)
+	sh scripts/package.sh bin/gior $(VERSION) $$(go env GOOS) $$(go env GOARCH)
 bench:
 	go test -run '^$$' -bench=. -benchmem ./giorlib
 live:
