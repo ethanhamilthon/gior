@@ -57,19 +57,19 @@ func TestCacheSessionTotals(t *testing.T) {
 				t.Cleanup(a.Close)
 			}
 			for _, hit := range []int{-1, 999} {
-				turn(1000, hit, Usage{Input: 1000, Cached: max(0, hit), CacheBase: map[int]int{-1: 0, 999: 1000}[hit], Context: 1000})
+				turn(1000, hit, Usage{Input: 1000, Cached: max(0, hit), CacheBase: map[int]int{-1: 0, 999: 1000}[hit], Context: 1000, LastCached: max(0, hit), LastCacheBase: map[int]int{-1: 0, 999: 1000}[hit]})
 				start("")
 				if a.Info().Usage != (Usage{}) {
 					t.Fatal(a.Info())
 				}
 			}
-			miss := Usage{Input: 100, CacheBase: 100, Context: 100}
+			miss := Usage{Input: 100, CacheBase: 100, Context: 100, LastCacheBase: 100}
 			turn(100, 0, miss)
 			start(a.Info().ID)
 			if a.Info().Usage != miss {
 				t.Fatal(a.Info())
 			}
-			turn(900, 900, Usage{Input: 1000, Cached: 900, CacheBase: 1000, Context: 900})
+			turn(900, 900, Usage{Input: 1000, Cached: 900, CacheBase: 1000, Context: 900, LastCached: 900, LastCacheBase: 900})
 			turn(500, -1, Usage{Input: 1500, Cached: 900, CacheBase: 1000, Context: 500})
 		})
 	}

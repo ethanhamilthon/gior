@@ -32,7 +32,7 @@ text, usage, err := giorlib.Complete(ctx, prompt, giorlib.CompletionOptions{
 
 `Complete(context.Context, string, CompletionOptions) (string, Usage, error)` requires a home, configured provider name and model. All option fields are strings. Empty `System` omits instructions; empty `Effort` or `none` omits effort controls. It sends one user message through the configured chat, messages or responses adapter and returns untrimmed assistant text and per-request usage. No tools, history, sessions, events, retries or model discovery. Cancellation, provider failures and unexpected tool calls return an error without partial text. The agent stream idle timeout applies.
 
-`Usage.Cached / Usage.CacheBase` measures cache hits over input tokens with known cache usage. Explicit zero hits count; missing reports do not contribute to either sum. Chat and responses input counts already include hits; messages input adds cache reads and writes. Session totals persist across resume. A new session starts without totals, but the provider may already have cached a shared prefix on the first request.
+`Usage.Cached / Usage.CacheBase` measures cache hits over input tokens with known cache usage. `Usage.LastCached / Usage.LastCacheBase` tracks the latest committed model request; a zero denominator means unavailable. Explicit zero hits count; missing reports do not contribute to either sum. Chat and responses input counts already include hits; messages input adds cache reads and writes. Session totals persist across resume. A new session starts without totals, but the provider may already have cached a shared prefix on the first request.
 
 ## Event sequence
 

@@ -391,6 +391,7 @@ func (a *Agent) step(ctx context.Context) (bool, error) {
 	i.Usage.Output += u.Output
 	i.Usage.Cached += u.Cached
 	i.Usage.CacheBase += u.CacheBase
+	i.Usage.LastCached, i.Usage.LastCacheBase = u.Cached, u.CacheBase
 	i.Usage.Context = u.Input + u.Output
 	batch := []Record{r}
 	for _, c := range r.Calls {

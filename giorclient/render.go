@@ -154,21 +154,26 @@ func usageValue(n int) string {
 	if n == 0 {
 		return "—"
 	}
-	if n >= 1_000_000 {
-		divisor, suffix := 1_000_000, "M"
-		if n >= 1_000_000_000 {
-			divisor, suffix = 1_000_000_000, "B"
-		}
-		whole := strconv.Itoa(n / divisor)
-		if frac := n % divisor / (divisor / 100); frac != 0 {
-			whole += strings.TrimSuffix(fmt.Sprintf(".%02d", frac), "0")
-		}
-		return whole + suffix
+	if n < 1000 {
+		return strconv.Itoa(n)
 	}
-	if n >= 1000 {
-		return strconv.Itoa(n/1000) + "K"
+	unit, suffix := 1000, "K"
+	if n >= 999_950_000 {
+		unit, suffix = 1_000_000_000, "B"
+	} else if n >= 999_950 {
+		unit, suffix = 1_000_000, "M"
 	}
-	return strconv.Itoa(n)
+	tenths := n / (unit / 10)
+	if n%(unit/10) >= unit/20 {
+		tenths++
+	}
+	return fmt.Sprintf("%d,%d%s", tenths/10, tenths%10, suffix)
+}
+func cachePercent(cached, base int) string {
+	if base <= 0 {
+		return "—"
+	}
+	return strconv.Itoa(100*cached/base) + "%"
 }
 func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
@@ -195,10 +200,7 @@ func footer(info g.Info, w int) string {
 		model += "/" + effort
 	}
 	u := info.Usage
-	cache := "—"
-	if u.CacheBase > 0 {
-		cache = strconv.Itoa(100*u.Cached/u.CacheBase) + "%"
-	}
+	cache := cachePercent(u.Cached, u.CacheBase) + "/" + cachePercent(u.LastCached, u.LastCacheBase)
 	stats := "↑" + usageValue(u.Input) + " ↓" + usageValue(u.Output) + " C" + cache + " CTX" + usageValue(u.Context)
 
 	if ansi.StringWidth(stats) > w {

@@ -11,7 +11,7 @@ import (
 )
 
 func TestUsageDisplay(t *testing.T) {
-	for n, want := range map[int]string{0: "—", 999: "999", 1000: "1K", 1500: "1K", 999999: "999K", 1000000: "1M", 1015000: "1.01M", 1500000: "1.5M", 12345678: "12.34M", 999999999: "999.99M", 1000000000: "1B", 1250999999: "1.25B"} {
+	for n, want := range map[int]string{0: "—", 999: "999", 1000: "1,0K", 3400: "3,4K", 64650: "64,7K", 999949: "999,9K", 999950: "1,0M", 12345678: "12,3M", 999999999: "1,0B", 1250000000: "1,3B"} {
 		if got := usageValue(n); got != want {
 			t.Error(n, got)
 		}
@@ -20,9 +20,9 @@ func TestUsageDisplay(t *testing.T) {
 		cached, base int
 		want         string
 	}{{0, 0, "—"}, {0, 100, "0%"}, {528, 1000, "52%"}, {900, 1000, "90%"}, {999, 1000, "99%"}, {1000, 1000, "100%"}} {
-		i := g.Info{Model: strings.Repeat("model", 20), Usage: g.Usage{Input: 1015000, Output: 1500, Context: 1250000000, Cached: tc.cached, CacheBase: tc.base}}
-		stats := "↑1.01M ↓1K C" + tc.want + " CTX1.25B"
-		for _, w := range []int{80, ansi.StringWidth(stats), 32} {
+		i := g.Info{Model: strings.Repeat("model", 20), Usage: g.Usage{Input: 1015000, Output: 1500, Context: 1250000000, Cached: tc.cached, CacheBase: tc.base, LastCached: 99, LastCacheBase: 100}}
+		stats := "↑1,0M ↓1,5K C" + tc.want + "/99% CTX1,3B"
+		for _, w := range []int{80, ansi.StringWidth(stats), 40} {
 			s := ansi.Strip(footer(i, w))
 			if !strings.HasSuffix(s, stats) || ansi.StringWidth(s) != w || strings.Contains(s, "\n") {
 				t.Error(w, s)

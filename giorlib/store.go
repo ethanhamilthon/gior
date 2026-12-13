@@ -17,7 +17,7 @@ type Info struct {
 	ID, Title, CWD, Provider, Model, Effort string
 	Usage                                   Usage
 }
-type Usage struct{ Input, Output, Cached, CacheBase, Context int }
+type Usage struct{ Input, Output, Cached, CacheBase, Context, LastCached, LastCacheBase int }
 type Provider struct {
 	Name, Protocol, URL string
 	Key                 string `json:",omitempty"`
