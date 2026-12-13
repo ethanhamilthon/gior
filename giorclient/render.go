@@ -354,6 +354,7 @@ func (m *ui) clearPrompt() string { return "\r" + up(m.cursorRow) + "\x1b[J" }
 
 // Keep the terminal's primary buffer and scroll only the transcript.
 type display struct {
+	transcript                      bool
 	width, height, row, col, bottom int
 	lines                           []string
 }
@@ -365,7 +366,13 @@ func (d *display) draw(m *ui, text string) string {
 	// Keep the transcript anchored when the editor shrinks. New transcript
 	// rows consume the freed space before scrolling again.
 	old := d.bottom
-	capacity := m.height - len(lines)
+	firstOutput := !d.transcript && text != ""
+	d.transcript = d.transcript || firstOutput
+	gap := 0
+	if d.transcript {
+		gap = 1
+	}
+	capacity := m.height - len(lines) + 1 - gap
 	bottom := capacity
 	if d.height == 0 {
 		if old == 0 {
@@ -383,8 +390,14 @@ func (d *display) draw(m *ui, text string) string {
 		bottom = 2
 	}
 	d.bottom = bottom
-	row := bottom + 1 + m.cursorRow
-	resize := d.width != m.width || d.height != m.height || old+len(d.lines) != bottom+len(lines)
+	// Until the first output, the prompt occupies the transcript's trailing blank row.
+	top := bottom + gap
+	row := top + m.cursorRow
+	prevBottom := old
+	if firstOutput {
+		prevBottom--
+	}
+	resize := d.width != m.width || d.height != m.height || prevBottom+len(d.lines) != bottom+len(lines)
 	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.form == nil {
 		if frame, ok := d.inputDiff(lines, m.cursorRow, col); ok {
 			d.lines, d.col = lines, col
@@ -394,7 +407,7 @@ func (d *display) draw(m *ui, text string) string {
 	var b strings.Builder
 	if d.height == 0 {
 		// Reserve space below the shell without overwriting preceding output.
-		b.WriteString(strings.Repeat("\r\n", len(lines)))
+		b.WriteString(strings.Repeat("\r\n", len(lines)-1+gap))
 	} else if resize || old > bottom {
 		old = max(1, min(old, m.height))
 		if resize {
@@ -414,7 +427,7 @@ func (d *display) draw(m *ui, text string) string {
 			}
 			fmt.Fprintf(&b, "\x1b[1;%dr\x1b[%d;1H\x1b[K%s\x1b[r", bottom, min(old, bottom), strings.ReplaceAll(text, "\n", "\r\n"))
 		}
-		if resize || text != "" {
+		if d.transcript && (resize || text != "") {
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K", bottom)
 		}
 	} else if text != "" {
@@ -423,11 +436,11 @@ func (d *display) draw(m *ui, text string) string {
 	}
 	for i, line := range lines {
 		// Compare physical rows when the timer shifts the prompt's top edge.
-		prev := bottom + i - old
+		prev := bottom + i - prevBottom
 		// Scrolling the transcript can leave stale cells even when the
 		// empty input matches the cached row from the previous frame.
 		if resize || prev < 0 || line != d.lines[prev] || (repaintInput && i == m.cursorRow) {
-			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K%s", bottom+i+1, line)
+			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K%s", top+i, line)
 		}
 	}
 	if b.Len() == 0 && row == d.row && col == d.col {

@@ -342,6 +342,17 @@ func TestFlushCommentBeforeTool(t *testing.T) {
 	}
 }
 
+func TestInitialPromptRow(t *testing.T) {
+	for _, row := range []int{1, 6} {
+		m := ui{width: 80, height: 24}
+		d := display{bottom: row}
+		d.draw(&m, "")
+		if got := d.row - m.cursorRow; got != row {
+			t.Fatalf("prompt starts at %d, want %d", got, row)
+		}
+	}
+}
+
 func TestTranscriptSpacing(t *testing.T) {
 	m := ui{width: 80, height: 24}
 	k, err := nextKey(bufio.NewReader(strings.NewReader("\x1b[6;1R")))
