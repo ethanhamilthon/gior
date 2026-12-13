@@ -27,16 +27,8 @@ local function helpers(help, extra)
     return topics[name] or (extra and extra[name]) or ('No documentation for '..tostring(name))
   end
   local function read(path,start,limit)
-    local s=_host('read',path)
-    if not start and not limit then return s end
-    start=start or 1
-    local lines,i={},0
-    for line in (s..'\n'):gmatch('(.-)\n') do
-      i=i+1
-      if i>=start then lines[#lines+1]=line end
-      if limit and #lines>=limit then break end
-    end
-    return table.concat(lines,'\n')
+    if not start and not limit then return _host('read',path) end
+    return _host('read',path,assert(math.tointeger(start or 1)),assert(math.tointeger(limit or -1)))
   end
   local function write(path,data) _host('write',path,data) end
   api.read, api.write = read, write

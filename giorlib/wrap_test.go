@@ -34,6 +34,7 @@ func TestWrap(t *testing.T) {
 	if err := h.repl.Exec(ctx, `
  assert(not package.loaded.gior and not package.loaded.client)
  assert(twice(2)==15 and read('ignored',2,1)=='B')
+ assert(read('ignored',2)=='B\nC' and read('ignored',nil,1)=='A' and read('ignored',4)=='')
  assert(write('blocked','abc')=='no')
  write('ok','abc');edit('ok','b','d')
  assert(docs():find('Plugin function: twice') and not docs():find('Plugin function: read'))

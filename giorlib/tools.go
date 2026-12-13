@@ -179,6 +179,24 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	case "writeout":
 		t.out.WriteString(s)
 	case "read":
+		if len(a) == 4 {
+			start, limit := a[2].(int64), a[3].(int64)
+			var b strings.Builder
+			err := scanLines(ctx, path, func(i int64, line string) bool {
+				if limit == 0 {
+					return false
+				}
+				if i >= start {
+					if i > max(1, start) {
+						b.WriteByte('\n')
+					}
+					b.WriteString(line)
+					limit--
+				}
+				return limit != 0
+			})
+			return b.String(), err
+		}
 		b, err := os.ReadFile(path)
 		return string(b), err
 	case "ls":
