@@ -27,6 +27,8 @@ jobs:
           export PREFIX="$RUNNER_TEMP/giortest" GIOR_HOME="$RUNNER_TEMP/giorhome"
           (cd dist && shasum -a 256 -c *.sha256 && tar xzf *.tar.gz)
           sh dist/gior-*/install.sh
+          test ! -e "$GIOR_HOME"
+          make plugins-override
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"listPlugins"}' | "$PREFIX/bin/gior" --rpc | grep skills
       - uses: actions/upload-artifact@v4
         with:

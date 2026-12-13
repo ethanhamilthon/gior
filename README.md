@@ -12,7 +12,9 @@ export PATH="$HOME/.local/bin:$PATH"
 gior
 ```
 
-`make build` produces `bin/gior` with Lua linked statically. The default install places the executable in `~/.local/bin`, and the database, startup script and plugins under `~/.gior`. Set `PREFIX` or `BIN_DIR` for the executable and `GIOR_HOME` for data. Reinstalling updates unchanged official plugins and preserves local edits. If the previous version is unknown, a differing entry is kept with a warning. Move that init.lua aside and reinstall to get the bundled version.
+`make build` produces `bin/gior` with Lua linked statically. Both `make install` and the release installer install only `~/.local/bin/gior` (override with `PREFIX` or `BIN_DIR`). Neither touches `~/.gior`.
+
+From a local checkout, `make plugins-override` replaces the entire `~/.gior/plugins` directory with the repository's `plugins/`, **deleting local edits and extra plugins**. It respects `GIOR_HOME` and leaves `init.lua` and other data alone.
 
 **Trust boundary:** Lua and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
 
@@ -55,7 +57,7 @@ The activity row starts with `thinking...`, keeps the latest helper visible unti
 
 Two separate Lua states live for the session: the model REPL and the plugin host. Globals persist between calls, not across `Start` calls. Use `print(docs())` for the built-in reference. The model can call `read`, `write`, `edit`, `grep`, `sh`, `view` and `docs`. Helpers resolve paths against the session working directory; native Lua file calls use the process working directory. `Stop` interrupts normal Lua loops and helper shell process groups, not arbitrary blocking native Lua calls.
 
-**Migration:** `gior` is no longer global. Add `local gior = require("gior")` to each custom startup script or plugin using it. Reinstalling migrates the unmodified old default.
+**Migration:** `gior` is no longer global. Add `local gior = require("gior")` to each custom startup script or plugin using it.
 
 The default `~/.gior/init.lua` loads `plugins/*/init.lua` in name order. For example, create `~/.gior/plugins/example/init.lua`:
 

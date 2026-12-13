@@ -5,7 +5,7 @@ ifeq ($(shell uname),Darwin)
 export MACOSX_DEPLOYMENT_TARGET ?= $(shell sw_vers -productVersion | cut -d. -f1,2)
 export PKG_CONFIG_PATH := $(shell brew --prefix lua@5.4)/lib/pkgconfig:$(PKG_CONFIG_PATH)
 endif
-.PHONY: build test lint install loc clean
+.PHONY: build test lint install plugins-override loc clean
 build:
 	@set -e; lib=$$(pkg-config --variable=libdir lua5.4); \
 	for archive in "$$lib/liblua5.4.a" "$$lib/liblua.a"; do \
@@ -19,7 +19,9 @@ test:
 lint:
 	go vet ./...
 install: build
-	@BIN_DIR="$(BIN_DIR)" GIOR_HOME="$(GIOR_HOME)" sh scripts/install.sh
+	@BIN_DIR="$(BIN_DIR)" sh scripts/install.sh
+plugins-override:
+	@GIOR_HOME="$(GIOR_HOME)" sh scripts/plugins-override.sh
 .PHONY: package bench live
 package: build
 	sh scripts/package.sh bin/gior $$(go env GOOS) $$(go env GOARCH)
