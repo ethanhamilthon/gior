@@ -69,3 +69,15 @@ func TestWriteAtomic(t *testing.T) {
 		t.Fatal(now, err)
 	}
 }
+func TestStreamingGrep(t *testing.T) {
+	h := tools{cwd: t.TempDir()}
+	for name, data := range map[string]string{"a": "hit\nlate\x00", "b": "x\nhit\nhit\ny\nz"} {
+		if err := os.WriteFile(h.path(name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.grep(t.Context(), "hit", object{"context": int64(1), "limit": int64(2)})
+	if err != nil || got != "b:1:x\nb:2:hit\nb:3:hit\nb:4:y\n" {
+		t.Fatal(got, err)
+	}
+}

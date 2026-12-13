@@ -1,9 +1,11 @@
 package giorlib
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -101,6 +103,27 @@ func (t *tools) glob(ctx context.Context, pattern string) (any, error) {
 	return names, err
 }
 
+func scanLines(ctx context.Context, path string, visit func(int64, string) bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for i := int64(1); ; i++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		line, err := r.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if !visit(i, strings.TrimSuffix(line, "\n")) || err == io.EOF {
+			return nil
+		}
+	}
+}
+
 func (t *tools) grep(ctx context.Context, pattern string, opts map[string]any) (any, error) {
 	if opts["ignore_case"] == true {
 		pattern = "(?i)" + pattern
@@ -132,41 +155,51 @@ func (t *tools) grep(ctx context.Context, pattern string, opts map[string]any) (
 		return max(n, 0)
 	}
 	before, after := margin("before"), margin("after")
-	var b strings.Builder
+	var b bytes.Buffer
 	var files []any
 	filesOnly := opts["files_only"] == true
 	done := fmt.Errorf("match limit reached")
 	err = t.walk(ctx, roots, patterns, true, func(path, name string) error {
-		data, err := os.ReadFile(path)
-		if err != nil || bytes.IndexByte(data, 0) >= 0 {
+		mark, left := b.Len(), limit
+		var pending []string
+		var tail int64
+		err := scanLines(ctx, path, func(i int64, line string) bool {
+			if strings.IndexByte(line, 0) >= 0 {
+				b.Truncate(mark)
+				limit = left
+				return false
+			}
+			if limit > 0 && (!filesOnly || limit == left) && re.MatchString(line) {
+				limit--
+				for j, s := range pending {
+					fmt.Fprintf(&b, "%s:%d:%s\n", name, i-int64(len(pending)-j), s)
+				}
+				pending = nil
+				tail = after
+			} else if tail > 0 {
+				tail--
+			} else {
+				if before > 0 && limit > 0 && !filesOnly {
+					if int64(len(pending)) == before {
+						pending = pending[1:]
+					}
+					pending = append(pending, line)
+				}
+				return true
+			}
+			if !filesOnly {
+				fmt.Fprintf(&b, "%s:%d:%s\n", name, i, line)
+			}
+			return true
+		})
+		if err != nil {
 			return err
 		}
-		lines := strings.Split(string(data), "\n")
-		next := 0
-		for i, line := range lines {
-			if i%128 == 0 && ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if !re.MatchString(line) {
-				continue
-			}
-			if filesOnly {
-				files = append(files, name)
-			} else {
-				start := i - int(min(before, int64(i)))
-				end := i + int(min(after, int64(len(lines)-1-i)))
-				for j := max(next, start); j <= end; j++ {
-					fmt.Fprintf(&b, "%s:%d:%s\n", name, j+1, lines[j])
-				}
-				next = end + 1
-			}
-			limit--
-			if limit == 0 {
-				return done
-			}
-			if filesOnly {
-				break
-			}
+		if filesOnly && left != limit {
+			files = append(files, name)
+		}
+		if limit == 0 {
+			return done
 		}
 		return nil
 	})
