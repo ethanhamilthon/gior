@@ -10,12 +10,14 @@ import (
 	"time"
 )
 
-type transient struct{ error }
+type transient struct {
+	error
+	delay time.Duration
+}
 
-func retryable(err error) bool {
-	var temporary transient
+func retryable(err error, temporary *transient) bool {
 	var n net.Error
-	return errors.As(err, &temporary) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &n) && n.Timeout())
+	return errors.As(err, temporary) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &n) && n.Timeout())
 }
 func providerFailure(v object) error {
 	detail := v["error"]
@@ -25,7 +27,7 @@ func providerFailure(v object) error {
 	err := fmt.Errorf("provider: %s", encoded(detail))
 	for _, item := range []object{v, obj(v["error"]), obj(obj(v["response"])["error"])} {
 		if item["code"] == "request_timeout" || item["type"] == "request_timeout" {
-			return transient{err}
+			return transient{error: err}
 		}
 	}
 	return err
@@ -47,14 +49,15 @@ func retryStream(ctx context.Context, p Provider, body object, emit func(string,
 			return r, u, nil
 		}
 		emit("stream.reset", "")
-		if attempt == 3 || !retryable(err) {
+		var temporary transient
+		if attempt == 3 || !retryable(err, &temporary) {
 			return Record{}, Usage{}, err
 		}
 		emit("stream.retry", fmt.Sprintf("%d/3", attempt+1))
 		select {
 		case <-ctx.Done():
 			return Record{}, Usage{}, ctx.Err()
-		case <-after(time.Second << attempt):
+		case <-after(max(temporary.delay, time.Second<<attempt)):
 		}
 	}
 }

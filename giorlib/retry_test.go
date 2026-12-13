@@ -12,13 +12,16 @@ import (
 )
 
 func TestRetryStream(t *testing.T) {
-	for _, tc := range []struct{ status, want int }{{200, 4}, {401, 1}, {408, 4}, {500, 4}, {502, 4}, {503, 4}, {504, 4}} {
+	for _, tc := range []struct{ status, want int }{{200, 4}, {401, 1}, {408, 4}, {429, 4}, {500, 4}, {502, 4}, {503, 4}, {504, 4}} {
 		var count atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := count.Add(1)
 			b, _ := io.ReadAll(r.Body)
 			if strings.TrimSpace(string(b)) != `{"x":"y"}` {
 				t.Error(string(b))
+			}
+			if tc.status == 429 {
+				w.Header().Set("Retry-After", "8")
 			}
 			w.WriteHeader(tc.status)
 			if tc.status == 200 {
@@ -40,7 +43,11 @@ func TestRetryStream(t *testing.T) {
 			}
 		}, func(d time.Duration) <-chan time.Time { delays = append(delays, d); return time.After(0) })
 		srv.Close()
-		if int(count.Load()) != tc.want || (tc.status == 200) != (err == nil && rec.Text == "ok") || tc.want == 4 && (log != "1/32/33/3" || fmt.Sprint(delays) != "[1s 2s 4s]") {
+		want := "[1s 2s 4s]"
+		if tc.status == 429 {
+			want = "[8s 8s 8s]"
+		}
+		if int(count.Load()) != tc.want || (tc.status == 200) != (err == nil && rec.Text == "ok") || tc.want == 4 && (log != "1/32/33/3" || fmt.Sprint(delays) != want) {
 			t.Fatal(tc, err, delays, log, rec)
 		}
 	}
@@ -52,5 +59,11 @@ func TestStopRetry(t *testing.T) {
 	a.Stop()
 	if wait(t, ch, "turn.finished").Text != "stopped" {
 		t.Fatal("not stopped")
+	}
+}
+func TestRetryAfterDate(t *testing.T) {
+	now := time.Unix(0, 0).UTC()
+	if retryAfter(now.Add(time.Minute).Format(http.TimeFormat), now) != time.Minute || retryAfter("invalid", now) != 0 {
+		t.Fatal("unexpected retry delay")
 	}
 }

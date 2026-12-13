@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,8 +51,8 @@ func request(ctx context.Context, p Provider, path string, payload any) (io.Read
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		err := fmt.Errorf("%s: %s", resp.Status, msg)
 		switch resp.StatusCode {
-		case 408, 500, 502, 503, 504:
-			return nil, transient{err}
+		case 408, 429, 500, 502, 503, 504:
+			return nil, transient{err, retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 		}
 		return nil, err
 	}
@@ -87,7 +88,7 @@ func streamAttempt(ctx context.Context, p Provider, body object, emit func(strin
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	const idle = 3 * time.Minute
-	timeout := time.AfterFunc(idle, func() { cancel(transient{errors.New("provider stream idle for 3m")}) })
+	timeout := time.AfterFunc(idle, func() { cancel(transient{error: errors.New("provider stream idle for 3m")}) })
 	defer timeout.Stop()
 	b, err := request(ctx, p, path, body)
 	if err != nil {
@@ -159,13 +160,13 @@ func streamAttempt(ctx context.Context, p Provider, body object, emit func(strin
 		return Record{}, Usage{}, cause
 	}
 	if pending.Len() > 0 {
-		return Record{}, Usage{}, transient{errors.New("truncated stream event")}
+		return Record{}, Usage{}, transient{error: errors.New("truncated stream event")}
 	}
 	if err = scan.Err(); err != nil {
 		return Record{}, Usage{}, err
 	}
 	if !s.done {
-		return Record{}, Usage{}, transient{errors.New("stream ended before completion")}
+		return Record{}, Usage{}, transient{error: errors.New("stream ended before completion")}
 	}
 	var indexes []int
 	for k := range s.calls {
@@ -182,4 +183,13 @@ func streamAttempt(ctx context.Context, p Provider, body object, emit func(strin
 	}
 	s.record.Text = s.text.String()
 	return s.record, s.usage, nil
+}
+func retryAfter(value string, now time.Time) time.Duration {
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if date, err := http.ParseTime(value); err == nil {
+		return max(0, date.Sub(now))
+	}
+	return 0
 }
