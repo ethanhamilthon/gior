@@ -117,8 +117,8 @@ func (m *ui) run() error {
 		return err
 	}
 	defer term.Restore(fd, state)
-	fmt.Fprint(out, "\x1b[>1u\x1b[?2004h")
-	defer func() { fmt.Fprint(out, m.clearPrompt(), "\x1b[<u\x1b[?2004l") }()
+	fmt.Fprint(out, "\x1b[>1u\x1b[?2004h\x1b[6 q")
+	defer func() { fmt.Fprint(out, m.clearPrompt(), "\x1b[<u\x1b[0 q\x1b[?2004l") }()
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
