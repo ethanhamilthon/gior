@@ -217,9 +217,10 @@ func (g *registry) notify(t *Turn, i Info, e Event) {
 		p.tail = done
 		go func() {
 			defer close(done)
-			select {
-			case <-prev:
-			case <-g.ctx.Done():
+			// Even on shutdown the tail must not finish before its predecessors:
+			// disposal uses it as a barrier before closing the native VM.
+			<-prev
+			if g.ctx.Err() != nil {
 				return
 			}
 			c := CallContext{Context: g.ctx, Runtime: g.rt, Turn: t}
@@ -228,7 +229,11 @@ func (g *registry) notify(t *Turn, i Info, e Event) {
 				snapshot.Active = t != nil && e.Kind != "turn.finished" && e.Kind != "turn.error" && e.Kind != "turn.cancelled"
 				c.Session = &snapshot
 			}
-			_, err := b.invoke(c, []any{object{"kind": e.Kind, "text": e.Text, "session": infoTable(i), "session_id": i.ID, "turn_id": e.TurnID}})
+			eventSession := infoTable(i)
+			if c.Session != nil {
+				eventSession = infoTable(*c.Session)
+			}
+			_, err := b.invoke(c, []any{object{"kind": e.Kind, "text": e.Text, "session": eventSession, "session_id": i.ID, "turn_id": e.TurnID}})
 			if err != nil {
 				g.rt.report(fmt.Errorf("%s/%s: %w", p.name, e.Kind, err))
 			}

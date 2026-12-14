@@ -179,3 +179,40 @@ func TestUserImages(t *testing.T) {
 		}
 	}
 }
+func TestSharedShutdownBudget(t *testing.T) {
+	entered := make(chan bool, 2)
+	exited := make(chan bool, 2)
+	mod := Module{"block": func(c CallContext, _ []any) (any, error) {
+		entered <- true
+		<-c.Context.Done()
+		exited <- true
+		return nil, c.Context.Err()
+	}}
+	const code = `local g=require('gior');g.on('block',require('test').block);g.on('app.quit',function() end)`
+	r, err := Open(Options{Database: ":memory:", Modules: map[string]Module{"test": mod}, Packages: []Package{pkg("one", code), pkg("two", code)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.registry.notify(nil, Info{}, Event{Kind: "block"})
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("hook not started")
+		}
+	}
+	start := time.Now()
+	if err = r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 450*time.Millisecond || d > 950*time.Millisecond {
+		t.Fatalf("expected one shared grace period, got %s", d)
+	}
+	for range 2 {
+		select {
+		case <-exited:
+		case <-time.After(time.Second):
+			t.Fatal("hook not cancelled")
+		}
+	}
+}
