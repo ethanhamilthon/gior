@@ -1,10 +1,11 @@
-package main
+package rpc
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"io"
 	"sync"
@@ -21,9 +22,10 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 type rpcServer struct {
+	turns  map[string]*g.Turn
 	ctx    context.Context
-	opts   g.Options
-	a      *g.Agent
+	opts   client.Options
+	a      *client.Client
 	mu     sync.Mutex
 	enc    *json.Encoder
 	events sync.WaitGroup
@@ -47,8 +49,17 @@ func validID(id json.RawMessage) bool {
 	return c == '"' || c == 'n' || c == '-' || c >= '0' && c <= '9'
 }
 
-func serve(ctx context.Context, o g.Options, in io.Reader, out io.Writer) error {
-	s := rpcServer{ctx: ctx, opts: o, enc: json.NewEncoder(out)}
+func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) error {
+	s := rpcServer{turns: map[string]*g.Turn{}, ctx: ctx, opts: o, enc: json.NewEncoder(out)}
+	o.Mode = "rpc"
+	o.Module = g.Module{"emit": func(c g.CallContext, a []any) (any, error) {
+		return nil, s.send(map[string]any{"jsonrpc": "2.0", "method": a[0], "params": a[1]})
+	}}
+	a, e := client.Open(ctx, o)
+	if e != nil {
+		return e
+	}
+	s.a = a
 	defer s.close()
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, 16<<20)
@@ -98,8 +109,11 @@ func serve(ctx context.Context, o g.Options, in io.Reader, out io.Writer) error 
 var errMethod = errors.New("method not found")
 
 func (s *rpcServer) call(r request) (any, error) {
-	ctx, home := s.ctx, s.opts.Home
-	var p struct{ ID, CWD, Provider, Model, Effort, Title, Text, Name, Protocol, URL, Key string }
+	ctx := s.ctx
+	var p struct {
+		Images                                                                  []string
+		ID, CWD, Provider, Model, Effort, Title, Text, Name, Protocol, URL, Key string
+	}
 	if len(r.Params) > 0 {
 		if err := json.Unmarshal(r.Params, &p); err != nil {
 			return nil, err
@@ -108,24 +122,28 @@ func (s *rpcServer) call(r request) (any, error) {
 	provider := g.Provider{Name: p.Name, URL: p.URL, Protocol: p.Protocol, Key: p.Key}
 	switch r.Method {
 	case "listSessions":
-		return g.ListSessions(ctx, home)
+		return s.a.LocalSessions(ctx)
 	case "getSession":
-		return g.GetSession(ctx, home, p.ID)
+		return s.a.Get(ctx, p.ID)
 	case "listProviders":
-		ps, err := g.ListProviders(ctx, home)
+		ps, err := s.a.Providers(ctx)
 		for i := range ps {
 			ps[i].Key = ""
 		}
 		return ps, err
 	case "listPlugins":
-		return g.ListPlugins(home)
+		return s.a.Plugins(), nil
 	case "saveProvider":
-		return nil, g.SaveProvider(ctx, home, provider)
+		return nil, s.a.SaveProvider(ctx, provider)
 	case "deleteProvider":
-		return nil, g.DeleteProvider(ctx, home, p.Name)
+		return nil, s.a.DeleteProvider(ctx, p.Name)
 	case "models":
+		if p.Name == "" && p.URL == "" {
+			ms, errs, e := s.a.Models(ctx, "")
+			return map[string]any{"models": ms, "errors": errs}, e
+		}
 		if p.URL == "" && p.Name != "" {
-			ps, err := g.ListProviders(ctx, home)
+			ps, err := s.a.Providers(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -137,56 +155,72 @@ func (s *rpcServer) call(r request) (any, error) {
 			return nil, errors.New("unknown provider")
 		}
 		return g.Models(ctx, provider)
+	case "reload":
+		return nil, s.a.Reload(ctx)
 	case "start":
-		if s.a != nil {
-			return nil, g.ErrBusy
+		if p.CWD != "" && p.CWD != s.a.Options.CWD {
+			return nil, errors.New("different cwd")
 		}
-		o := s.opts
-		if len(r.Params) > 0 {
-			if err := json.Unmarshal(r.Params, &o); err != nil {
-				return nil, err
-			}
+		if e := s.a.Select(ctx, client.Options{ID: p.ID, Provider: p.Provider, Model: p.Model, Effort: p.Effort}); e != nil {
+			return nil, e
 		}
-		o.Home = home
-		o.NoPlugins = o.NoPlugins || s.opts.NoPlugins
-		o.ExcludeBuiltins = append(o.ExcludeBuiltins, s.opts.ExcludeBuiltins...)
-		a, ch, err := g.Start(ctx, o)
-		if err != nil {
-			return nil, err
+		return s.a.Info(), nil
+	case "info":
+		s.a.Refresh(ctx)
+		return s.a.Info(), nil
+	case "prompt", "turn":
+		var t *g.Turn
+		var e error
+		in := g.Input{Text: p.Text, Images: p.Images}
+		if r.Method == "turn" {
+			t, e = s.a.Turn(ctx, g.TurnOptions{SessionID: p.ID, CWD: s.a.Options.CWD, Model: p.Model, Provider: p.Provider, Effort: p.Effort, Input: in})
+		} else {
+			t, e = s.a.Prompt(ctx, in)
 		}
-		s.a = a
+		if e != nil {
+			return nil, e
+		}
+		id := t.SessionID()
+		s.mu.Lock()
+		s.turns[id] = t
+		s.mu.Unlock()
 		s.events.Add(1)
 		go func() {
 			defer s.events.Done()
-			for ev := range ch {
-				if err := s.send(map[string]any{"jsonrpc": "2.0", "method": "event", "params": ev}); err != nil {
-					a.Close()
-					return
+			defer func() {
+				s.mu.Lock()
+				if s.turns[id] == t {
+					delete(s.turns, id)
+				}
+				s.mu.Unlock()
+			}()
+			for ev := range t.Event() {
+				if s.send(map[string]any{"jsonrpc": "2.0", "method": "event", "params": ev}) != nil {
+					t.Stop()
 				}
 			}
 		}()
-		return a.Info(), nil
-	case "close":
-		s.close()
-		return nil, nil
-	case "info", "prompt", "stop", "update", "mentions":
-		if s.a == nil {
+		return map[string]any{"ID": id}, nil
+	case "stop", "steer":
+		if p.ID == "" {
+			p.ID = s.a.Info().ID
+		}
+		s.mu.Lock()
+		t := s.turns[p.ID]
+		s.mu.Unlock()
+		if t == nil {
 			return nil, g.ErrClosed
 		}
-	default:
-		return nil, errMethod
-	}
-	switch r.Method {
-	case "info":
-		return s.a.Info(), nil
-	case "prompt":
-		return nil, s.a.Prompt(ctx, p.Text)
-	case "stop":
+		if r.Method == "stop" {
+			t.Stop()
+			return nil, nil
+		}
+		return nil, t.Steer(g.Input{Text: p.Text, Images: p.Images})
+	case "update":
+		return nil, s.a.Change(ctx, g.Settings{Title: p.Title, Provider: p.Provider, Model: p.Model, Effort: p.Effort})
+	case "close":
 		s.a.Stop()
 		return nil, nil
-	case "update":
-		return nil, s.a.Update(ctx, g.Settings{Title: p.Title, Provider: p.Provider, Model: p.Model, Effort: p.Effort})
-	default:
-		return s.a.Mentions(ctx)
 	}
+	return nil, errMethod
 }
