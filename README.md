@@ -6,24 +6,29 @@ Many current models work better with a small harness. Gior gives them that minim
 
 ## Quick start
 
-1. Download the archive for your platform from the [latest release](https://github.com/ethanhamilthon/gior/releases/latest) (`darwin-arm64`, `linux-amd64` or `linux-arm64`), then verify, extract and install it:
+1. Install the latest release (macOS or Linux, arm64 or amd64):
 
    ```sh
-   shasum -a 256 -c gior-0.0.1-darwin-arm64.tar.gz.sha256
-   tar xzf gior-0.0.1-darwin-arm64.tar.gz
-   cd gior-0.0.1-darwin-arm64
-   sh install.sh
+   curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
    ```
 
-   This installs `~/.local/bin/gior`. Make sure `~/.local/bin` is in your `PATH`. Run `gior -version` to check the version.
+   The [script](scripts/get.sh) downloads the archive for your platform from [GitHub Releases](https://github.com/ethanhamilthon/gior/releases), verifies its SHA-256 checksum and installs `~/.local/bin/gior`. If `~/.gior/plugins` does not exist yet, it also copies the official plugins there; existing plugins are never touched. Make sure `~/.local/bin` is in your `PATH` and run `gior -version` to check.
 
-2. (Optional) Install the official plugins from the archive:
+   Options (environment variables): `GIOR_VERSION=0.0.1` pins a version, `PREFIX` or `BIN_DIR` change the install location, `GIOR_HOME` changes the Gior home.
 
-   ```sh
-   mkdir -p ~/.gior && cp -R plugins ~/.gior/
-   ```
+2. Run `gior`, connect a provider with `/connect` and start coding.
 
-3. Run `gior`, connect a provider with `/connect` and start coding.
+### Manual install
+
+Download `gior-<version>-<os>-<arch>.tar.gz` and its `.sha256` file from the [latest release](https://github.com/ethanhamilthon/gior/releases/latest) (`darwin-arm64`, `darwin-amd64`, `linux-amd64` or `linux-arm64`), then verify, extract and install it:
+
+```sh
+shasum -a 256 -c gior-0.0.1-darwin-arm64.tar.gz.sha256
+tar xzf gior-0.0.1-darwin-arm64.tar.gz
+cd gior-0.0.1-darwin-arm64
+sh install.sh
+mkdir -p ~/.gior && cp -R plugins ~/.gior/   # optional: official plugins
+```
 
 ## Plugins and Lua
 
@@ -73,7 +78,7 @@ export PATH="$HOME/.local/bin:$PATH"
 gior
 ```
 
-`make build` produces `bin/gior` with Lua linked statically. Both `make install` and the release installer install only `~/.local/bin/gior` (override with `PREFIX` or `BIN_DIR`). Neither touches `~/.gior`.
+`make build` produces `bin/gior` with Lua linked statically. Both `make install` and the release installer install only `~/.local/bin/gior` (override with `PREFIX` or `BIN_DIR`). Neither touches `~/.gior`; only `scripts/get.sh` copies the official plugins when `~/.gior/plugins` is missing.
 
 ## First conversation
 
@@ -124,7 +129,7 @@ Offline methods: `listSessions`, `getSession`, `listProviders`, `saveProvider`, 
 
 ## Development
 
-The version lives in the `VERSION` file. Every push to `main` runs the checks on Linux and macOS; when `VERSION` names a version without a release yet, CI publishes `v<VERSION>` with the archives. 
+The version lives in the `VERSION` file. Every push to `main` runs the checks and builds archives on Linux and macOS for arm64 and amd64; when `VERSION` names a version without a release yet, CI publishes `v<VERSION>` with all four archives, which `scripts/get.sh` installs.
 `make test` runs race-enabled tests using temporary homes and local HTTP fixtures, without API keys. `make lint` runs `go vet`; `make loc` counts Go (including tests), Lua and C (including headers) lines by directory. For direct Go commands on macOS set `PKG_CONFIG_PATH="$(brew --prefix lua@5.4)/lib/pkgconfig"` in the environment. The public library lives in `giorlib`, the native bridge in `giorlib/internal/lua`, and both clients in `giorclient`.
 ## Reference and releases
 

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +21,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y liblua5.4-dev pkg-config
       - if: runner.os == 'macOS'
         run: brew install lua@5.4 pkgconf
+      - run: sh -n scripts/get.sh
       - run: make lint test package loc
       - name: Exercise packaged installer and RPC
         run: |
