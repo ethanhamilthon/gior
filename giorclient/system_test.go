@@ -8,7 +8,7 @@ import (
 )
 
 func TestSystemFrames(t *testing.T) {
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Lua: `assert(require("gior").helpers.docs("commands"):find("/model"))`})
+	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Lua: `assert(require("gior").builtin.docs("commands"):find("/model"))`})
 	if err != nil {
 		t.Fatal(err)
 	}

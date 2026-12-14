@@ -16,7 +16,7 @@ func TestWrap(t *testing.T) {
 	err := h.init(ctx, dir, Info{CWD: dir}, `
  local g=require('gior')
  assert(not pcall(g.wrap,'notRegistered',function() end))
- g.repl_function('twice',function(x) return x*2 end)
+ g.fn('twice',function(x) return x*2 end)
  g.wrap('twice',function(next,x) return next(x)+1 end)
  g.wrap('twice',function(next,x) return next(x)*3 end)
  g.wrap('read',function(next,path,...) return next('input',...):upper() end)

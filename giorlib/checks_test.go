@@ -41,7 +41,7 @@ func TestStreamVariants(t *testing.T) {
 }
 func TestHelpersAndPluginErrors(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.on('turn.started',function() error('oops') end);gior.repl_function('fail',function() error('plugin failed') end)`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.on('turn.started',function() error('oops') end);gior.fn('fail',function() error('plugin failed') end)`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var h tools

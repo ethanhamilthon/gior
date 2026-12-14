@@ -24,7 +24,7 @@ func fixture(t *testing.T, proto string, h http.HandlerFunc) (Options, *Agent, <
 	if err := SaveProvider(ctx, dir, Provider{"test", proto, srv.URL, ""}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.repl_function('double',function(x) return x*2 end);gior.mentions(function() return {hi='there'} end)`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`local gior = require("gior"); gior.fn('double',function(x) return x*2 end);gior.mentions(function() return {hi='there'} end)`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	a, ch, err := Start(ctx, o)

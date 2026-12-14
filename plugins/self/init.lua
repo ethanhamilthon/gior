@@ -12,7 +12,7 @@ gior.docs('config', [[Home: -home overrides GIOR_HOME, default ~/.gior. Embedded
 gior.docs('plugin-api', [[Create plugins/example/init.lua under the effective home and load it from startup. Example:
 local g = require('gior')
 g.on('session.started', function(e) g.log(e.session_id) end)
-g.repl_function('hello', function(name) return 'Hello '..name end)
+g.fn('hello', function(name) return 'Hello '..name end)
 g.docs('example', 'Try print(hello("Gior"))')
 Hooks run asynchronously in order in the plugin VM. Register hooks and exports only during startup. Export functions explicitly to the persistent REPL. Use g.wrap('read', function(next, ...) return next(...) end) to delegate to the previous implementation. Register unique nonempty topic names and text during startup. Changes take effect on the next session. See docs/lua.md in the source tree.]])
 

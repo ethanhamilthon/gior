@@ -30,7 +30,8 @@ Many current models work better with a small harness. Gior gives them that minim
 Gior has a small core. Everything else lives in plugins. A plugin is a plain Lua file, `~/.gior/plugins/<name>/init.lua`. The default `~/.gior/init.lua` loads every plugin in name order. Plugins can:
 
 - add text to the system prompt (`gior.system`);
-- give the model new REPL functions (`gior.repl_function`);
+- give the model new REPL functions (`gior.fn`);
+- use the model's built-in helpers themselves (`gior.builtin.read(path)`, `gior.builtin.sh(cmd)`, ...);
 - react to agent events such as `session.started`, `prompt` or `turn.finished` (`gior.on`);
 - add entries to the `@` mention picker (`gior.mentions`);
 - publish documentation the model can read with `docs()` (`gior.docs`);
@@ -40,7 +41,7 @@ Gior has a small core. Everything else lives in plugins. A plugin is a plain Lua
 -- ~/.gior/plugins/example/init.lua
 local gior = require("gior")
 gior.system('Use double(n) to double a number.')
-gior.repl_function('double', function(n) return n * 2 end)
+gior.fn('double', function(n) return n * 2 end)
 gior.on('turn.finished', function(event) gior.log(event.text) end)
 ```
 

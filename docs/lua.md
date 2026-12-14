@@ -18,7 +18,8 @@ On every Start the plugin VM registers `gior`, then `client` (empty by default),
 - `gior.system(text)` — append a system section at startup.
 - `gior.on(kind, fn)` — receive lifecycle and tool notifications in order, excluding text and reasoning deltas. The argument contains `kind`, `session_id`, `turn_id`, `text`. Keep callbacks short.
 - `gior.mentions(function() return {label='/path'} end)` — additional mentions. The key is the display label; the TUI resolves relative paths against the session working directory and sends absolute paths.
-- `gior.repl_function(name, fn)` — register at startup. Called from the other VM with copied values; return one value. Use nil, strings, booleans, numbers, string-keyed maps or dense 1-based arrays. Cycles, userdata, mixed tables and nesting beyond 32 are unsupported. Empty tables convert as maps.
+- `gior.fn(name, fn)` — register at startup. Called from the other VM with copied values; return one value. Use nil, strings, booleans, numbers, string-keyed maps or dense 1-based arrays. Cycles, userdata, mixed tables and nesting beyond 32 are unsupported. Empty tables convert as maps.
+- `gior.builtin.*` — copies of the model REPL built-ins (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `grep`, `sh`, `encode_json`, `decode_json`, `docs`) running in the plugin VM, e.g. `gior.builtin.read('README.md')`. They do not access the model REPL state and ignore `gior.wrap` middleware. Relative paths use the session directory.
 
 ## Plugin events
 
@@ -54,11 +55,11 @@ end
 
 `gior.llm(prompt[, opts])` takes a string and optional string fields as shown above. It returns one string; catch errors with `pcall`. Each call defaults to the latest session provider, model and effort. Switching providers requires a model. Any explicit model drops inherited effort. Explicit effort wins (`none` disables it). Only the supplied system string and prompt are sent. No session changes, history, tools, events, retries or session usage charges; provider billing still applies.
 
-Calls are synchronous and block the shared plugin VM. Avoid long requests in lifecycle callbacks. The model REPL gets neither binding unless you explicitly expose a wrapper via `gior.repl_function`.
+Calls are synchronous and block the shared plugin VM. Avoid long requests in lifecycle callbacks. The model REPL gets neither binding unless you explicitly expose a wrapper via `gior.fn`.
 
 ## REPL middleware
 
-During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `encode_json`, `decode_json`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.repl_function`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
+During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `encode_json`, `decode_json`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.fn`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
 
 ```lua
 local gior = require("gior")
@@ -70,7 +71,7 @@ end)
 
 Wrappers run in the plugin VM with the same one-result bridge as plugin functions. `print` arguments are formatted in the REPL before crossing the bridge. A call to `edit` counts as one operation, not additional calls to `read` and `write`. Wrappers observe helper calls, not arbitrary Lua or shell I/O; they are not a sandbox. The terminal uses `client.info` internally to track activity. Other clients need not supply it.
 
-Plugins may call original built-ins directly through `require('gior').helpers` (without applying wrappers).
+Plugins may call original built-ins directly through `require('gior').builtin` (without applying wrappers), e.g. `gior.builtin.read(path)`.
 
 ## Model tool
 
