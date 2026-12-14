@@ -1,5 +1,11 @@
 local files, modules = ...
-local refs, registrations, hooks, threads = {}, {}, {}, {}
+local refs, registrations, threads = {}, {}, {}
+-- Keep stdout reserved for transports and TUI rendering.
+function print(...)
+  local a={}
+  for i=1,select('#',...) do a[i]=tostring(select(i,...)) end
+  io.stderr:write(table.concat(a,'\t'),'\n')
+end
 local initializing = true
 local function register(kind,name,fn)
   assert(initializing, 'registration outside package init')

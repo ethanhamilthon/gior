@@ -48,6 +48,7 @@ type TurnOptions struct {
 	Input                                   Input
 }
 type Runtime struct {
+	shutdown        chan struct{}
 	db              *sql.DB
 	mu              sync.Mutex
 	closed, loading bool
@@ -76,7 +77,7 @@ func Open(o Options) (*Runtime, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &Runtime{db: db, active: map[string]*Turn{}, states: map[string]*repl{}, diagnostic: o.Diagnostic}
+	r := &Runtime{shutdown: make(chan struct{}), db: db, active: map[string]*Turn{}, states: map[string]*repl{}, diagnostic: o.Diagnostic}
 	r.registry, e = r.build(context.Background(), ReloadOptions{o.Modules, o.Packages}, false)
 	if e != nil {
 		db.Close()
@@ -124,6 +125,7 @@ func (r *Runtime) Close() error {
 		return ErrBusy
 	}
 	r.closed = true
+	close(r.shutdown)
 	var turns []*Turn
 	for _, t := range r.active {
 		turns = append(turns, t)
@@ -432,6 +434,7 @@ func (t *Turn) run() {
 	t.state.count = len(t.history)
 	t.state.call = CallContext{}
 	t.state.reg = nil
+	t.state.out.Reset()
 	if _, e := t.rt.db.Exec("DELETE FROM locks WHERE session=? AND owner=?", t.id, t.turn); e != nil {
 		err = fmt.Errorf("unlock: %w", e)
 	}
@@ -459,10 +462,9 @@ func (t *Turn) run() {
 	default:
 		select {
 		case t.events <- ev:
-		case <-t.ctx.Done():
+		case <-t.rt.shutdown:
 		}
 	}
-
 }
 func (a *Turn) step(ctx context.Context) (bool, error) {
 	i := a.info

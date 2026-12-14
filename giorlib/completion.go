@@ -14,6 +14,9 @@ type CompletionOptions struct {
 
 // Complete returns one tool-free assistant response and per-request token usage.
 func (r *Runtime) Complete(ctx context.Context, prompt string, opts CompletionOptions) (string, Usage, error) {
+	if !validEffort(opts.Effort) {
+		return "", Usage{}, errors.New("unsupported effort")
+	}
 	if opts.Provider == "" || opts.Model == "" {
 		return "", Usage{}, errors.New("provider and model required")
 	}

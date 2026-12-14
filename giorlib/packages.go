@@ -25,6 +25,7 @@ type Package struct {
 	Files map[string][]byte
 }
 type CallContext struct {
+	depth   int
 	Context context.Context
 	Runtime *Runtime
 	Turn    *Turn
@@ -76,7 +77,7 @@ func (r *Runtime) build(ctx context.Context, o ReloadOptions, strict bool) (*reg
 	seen := map[string]bool{}
 	for _, pkg := range o.Packages {
 		if seen[pkg.Name] {
-			g.close()
+			g.dispose()
 			return nil, fmt.Errorf("duplicate package %q", pkg.Name)
 		}
 		seen[pkg.Name] = true
@@ -95,7 +96,7 @@ func (r *Runtime) build(ctx context.Context, o ReloadOptions, strict bool) (*reg
 			p.vm.Close()
 			e = fmt.Errorf("%s: %w", pkg.Name, e)
 			if strict || ctx.Err() != nil {
-				g.close()
+				g.dispose()
 				return nil, e
 			}
 			r.report(e)
@@ -151,6 +152,10 @@ func (b binding) invoke(c CallContext, args []any) (object, error) {
 	if p == nil {
 		return nil, errors.New("unknown function")
 	}
+	if c.depth >= 64 {
+		return nil, errors.New("package call depth exceeded")
+	}
+	c.depth++
 	c.Package = p.name
 	key := newID()
 	var id any = b.id
@@ -219,7 +224,9 @@ func (g *registry) notify(t *Turn, i Info, e Event) {
 			}
 			c := CallContext{Context: g.ctx, Runtime: g.rt, Turn: t}
 			if i.ID != "" {
-				c.Session = &i
+				snapshot := i
+				snapshot.Active = t != nil && e.Kind != "turn.finished" && e.Kind != "turn.error" && e.Kind != "turn.cancelled"
+				c.Session = &snapshot
 			}
 			_, err := b.invoke(c, []any{object{"kind": e.Kind, "text": e.Text, "session": infoTable(i), "session_id": i.ID, "turn_id": e.TurnID}})
 			if err != nil {
@@ -230,6 +237,9 @@ func (g *registry) notify(t *Turn, i Info, e Event) {
 }
 func (g *registry) close() {
 	g.notify(nil, Info{}, Event{Kind: "app.quit"})
+	g.dispose()
+}
+func (g *registry) dispose() {
 	g.mu.Lock()
 	g.closed = true
 	g.mu.Unlock()
