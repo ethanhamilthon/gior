@@ -27,8 +27,11 @@ func providerFailure(v object) error {
 	}
 	err := fmt.Errorf("provider: %s", encoded(detail))
 	for _, item := range []object{v, obj(v["error"]), obj(obj(v["response"])["error"])} {
-		if item["code"] == "request_timeout" || item["type"] == "request_timeout" {
-			return transient{error: err}
+		for _, field := range []string{"code", "type"} {
+			switch item[field] {
+			case "request_timeout", "server_error":
+				return transient{error: err}
+			}
 		}
 	}
 	return err

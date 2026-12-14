@@ -29,6 +29,10 @@ func TestRetryStream(t *testing.T) {
 				case 1:
 					fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"discard"}`)
 					fmt.Fprintln(w, `data: {"type":"response.failed","response":{"error":{"code":"request_timeout"}}}`)
+				case 2:
+					fmt.Fprintln(w, `data: {"type":"error","error":{"code":"server_error"}}`)
+				case 3:
+					fmt.Fprintln(w, `data: {"type":"response.failed","response":{"error":{"type":"server_error"}}}`)
 				case 4:
 					fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"ok"}`)
 					fmt.Fprintln(w, `data: {"type":"response.completed"}`)
