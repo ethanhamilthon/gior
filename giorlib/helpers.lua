@@ -1,5 +1,6 @@
 -- Shared implementations: wrapped originals run locally in the plugin VM.
-local function helpers(help, extra)
+local _host = _host
+local function helpers(help, extra, hidden)
   local api = {}
   local topics={
     read='read(path[, firstLine[, lineCount]]) -> string. Lines start at 1.',
@@ -16,7 +17,9 @@ local function helpers(help, extra)
     view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
     docs='print(docs()) lists helpers; print(docs("grep")) describes one.'
   }
+  for name in pairs(hidden or {}) do topics[name]=nil end
   function api.docs(name)
+    if hidden and hidden[name] then return 'Helper unavailable' end
     if not name then
       local index={}
       for key in pairs(topics) do index[#index+1]=key end

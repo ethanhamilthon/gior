@@ -73,7 +73,7 @@ func TestClientREPLIsolation(t *testing.T) {
 	if err := h.init(ctx, t.TempDir(), Info{}, `require("gior").fn("explicit",require("client").name)`, LuaPackage{"name": func(context.Context, []any) (any, error) { return "example", nil }}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.repl.Exec(ctx, `assert(not gior and not client and not package.loaded.gior and not package.loaded.client); assert(explicit()=="example")`); err != nil {
+	if err := h.repl.Exec(ctx, `assert(not gior and not client and not package and not require); assert(explicit()=="example")`); err != nil {
 		t.Fatal(err)
 	}
 }

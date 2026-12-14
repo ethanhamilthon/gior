@@ -1,4 +1,4 @@
-local home, plugins, clientNames, source, help, core = ...
+local home, plugins, clientNames, source, help, core, disabled = ...
 local docs, status = {}, {}
 for _,name in ipairs(plugins) do status[name]='skipped' end
 local builtin, reserved = helpers(function() return help end, docs)
@@ -65,6 +65,7 @@ function gior.wrap(name, fn)
   funcs[name] = function(...) return fn(previous, ...) end
 end
 function gior.load(name)
+  if disabled then return end
   registering()
   local ok, err = pcall(dofile, home .. '/plugins/' .. name .. '/init.lua')
   status[name]=ok and 'loaded' or 'failed'
@@ -101,9 +102,11 @@ if source ~= '' then
   local bootstrap = assert(load(source, '=Options.Lua', 't'))
   bootstrap()
 end
+if not disabled then
 local path=home .. '/init.lua'
 local file=io.open(path,'r')
 if file then file:close(); dofile(path) else for _,name in ipairs(plugins) do gior.load(name) end end
+end
 local pending=builders
 builders=nil
 for _,fn in ipairs(pending) do

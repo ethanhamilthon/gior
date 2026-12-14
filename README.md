@@ -66,7 +66,9 @@ Official plugins in [`plugins/`](plugins):
 
 From a source checkout, `make plugins-update` refreshes installed plugins that match the repository's `plugins/` (local edits in those plugins are overwritten). `make plugins-override` replaces the entire `~/.gior/plugins` directory, **deleting local edits and extra plugins**. Both respect `GIOR_HOME`. See [Lua and plugins](docs/lua.md) for the full reference.
 
-**Trust boundary:** Lua and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
+The agent REPL has no `os`, `io`, `debug`, `package`, `require`, `load`, `loadfile` or `dofile`. Use `print` for text output. `--exclude sh,write,append,remove` disables named REPL helpers (repeatable; disabling `read` or `write` also disables `edit`). `--no-plugins` skips user `init.lua` and plugin loading. In Go use `Options.ExcludeBuiltins` and `Options.NoPlugins`. Trusted client bootstrap and core code still run in the separate plugin VM.
+
+**Trust boundary:** Enabled helpers (including `sh`) and plugins run with your account's permissions, including filesystem, shell, network and environment access. There is no sandbox or approval prompt. Run in an isolated environment if you do not trust the model, plugins or workspace. Session history and tool output are stored locally in plain text.
 
 ## Build from source
 
@@ -84,7 +86,7 @@ gior
 
 Run `/connect`, select `+ new provider`, then enter a name, protocol, base URL and optional literal API key. The key is masked in the form but stored in plain text in the local SQLite database. No environment lookup or interpolation is performed. Select an existing entry to edit or delete it; `/connect NAME` switches providers directly.
 
-`/model` requests the model list; use `/model ID` to select one directly. Base URLs include any version prefix. The protocols `chat`, `responses` and `messages` append `/chat/completions`, `/responses` and `/messages`, respectively. Omit the key for a local server without authentication. Only set `/effort` if your model supports it.
+`/model` fetches models from all configured providers in parallel. Picking a row selects both the provider and model. `/model ID` uses the current provider. Base URLs include any version prefix. The protocols `chat`, `responses` and `messages` append `/chat/completions`, `/responses` and `/messages`, respectively. Omit the key for a local server without authentication. Only set `/effort` if your model supports it.
 
 Press Enter to send, Shift+Enter (on compatible terminals) or Alt+Enter for a newline, Esc to stop a turn. Sending while busy queues a steering message for the next model request. The input stays visible with `steering...` until accepted. Rejected text and newer drafts are preserved. Type `/` to filter commands, use arrows to navigate and Enter to run the selection. Unmatched slash text is sent as a prompt. `/resume` shows saved sessions; `/resume ID` restores history, not VM globals. `/new` starts fresh. Run `gior -resume ID` to resume directly.
 

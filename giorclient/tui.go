@@ -14,6 +14,8 @@ import (
 )
 
 type ui struct {
+	exclude                          []string
+	noPlugins                        bool
 	streamingLua                     bool
 	provisional                      strings.Builder
 	streaming                        bool
@@ -149,6 +151,7 @@ func (m *ui) start(o g.Options) error {
 	m.tracker = track
 	m.steering = ""
 	m.awaitingFirst = false
+	m.exclude, m.noPlugins = o.ExcludeBuiltins, o.NoPlugins
 	m.a = a
 	m.events = ch
 	m.initial = ""
@@ -381,7 +384,7 @@ func (m *ui) submit(text string) (any, error) {
 			}
 			return m.choose("sessions", "/resume", choices), nil
 		}
-		o := g.Options{Home: home, Provider: i.Provider, Model: i.Model, Effort: i.Effort}
+		o := g.Options{NoPlugins: m.noPlugins, ExcludeBuiltins: m.exclude, Home: home, Provider: i.Provider, Model: i.Model, Effort: i.Effort}
 		if cmd == "/resume" {
 			o.ID = arg
 		}

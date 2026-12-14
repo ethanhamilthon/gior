@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -34,6 +35,13 @@ func run() error {
 	flag.StringVar(&o.Provider, "provider", "", "provider name")
 	flag.StringVar(&o.Model, "model", "", "model ID")
 	flag.StringVar(&o.Effort, "effort", "", "reasoning effort")
+	flag.BoolVar(&o.NoPlugins, "no-plugins", false, "skip user init.lua and plugins")
+	flag.Func("exclude", "comma-separated REPL builtins to disable (repeatable)", func(v string) error {
+		for _, n := range strings.Split(v, ",") {
+			o.ExcludeBuiltins = append(o.ExcludeBuiltins, strings.TrimSpace(n))
+		}
+		return nil
+	})
 	rpc := flag.Bool("rpc", false, "JSON-RPC over stdin/stdout")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()

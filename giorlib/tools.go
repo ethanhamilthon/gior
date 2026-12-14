@@ -38,6 +38,8 @@ write(path,data) overwrites. append(path,data) appends. remove(path) deletes one
 encode_json(value) and decode_json(text) convert JSON (null = decode_json("null")). sh(cmd,{cwd=...,timeout=120}) returns {out,err,code}, plus truncated=true beyond 4 MiB per stream or timeout=true on timeout (partial output, code 124). view(path) attaches an image (max 2 MiB, 2800 px per side). docs() returns this reference; docs(name) gives details.`
 
 type tools struct {
+	exclude   []string
+	noPlugins bool
 	dispatcher
 	session           func() any
 	resumed           bool
@@ -109,16 +111,29 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 		return nil, errors.New("invalid plugin binding")
 	})
 	t.repl = lua.New(t.host)
-	plugins, err := ListPlugins(home)
-	if err != nil {
-		return err
+	var plugins []string
+	if !t.noPlugins {
+		var err error
+		plugins, err = ListPlugins(home)
+		if err != nil {
+			return err
+		}
 	}
 	names := []any{}
 	for _, n := range plugins {
 		names = append(names, n)
 	}
-	doc := help + "\nGlobal variables persist between calls; local variables do not. Helper paths and sh use this working directory: " + i.CWD
-	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, clientNames, source, doc, selfScript)
+	excluded := make([]any, 0, len(t.exclude))
+	for _, name := range t.exclude {
+		excluded = append(excluded, name)
+	}
+	doc := help
+	if len(excluded) > 0 {
+		doc = "Work in persistent Lua 5.4. Available helpers are listed below."
+	}
+	doc += "\nThe agent REPL has no os, io, package, debug or file/module loaders. Use available helpers for system operations."
+	doc += "\nGlobal variables persist between calls; local variables do not. Helper paths and sh use this working directory: " + i.CWD
+	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, clientNames, source, doc, selfScript, t.noPlugins)
 	if err != nil {
 		return err
 	}
@@ -126,7 +141,10 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 	t.status = cfg["status"]
 	doc = cfg["help"].(string)
 	t.system = doc + "\n" + fmt.Sprint(cfg["system"])
-	_, err = t.repl.Run(ctx, helperScript+"\n"+replScript, doc, cfg["names"], cfg["docs"])
+	v, err = t.repl.Run(ctx, helperScript+"\n"+replScript, doc, cfg["names"], cfg["docs"], excluded)
+	if err == nil && len(excluded) > 0 {
+		t.system += "\nAvailable helpers: " + str(v)
+	}
 	return err
 }
 

@@ -148,6 +148,8 @@ func (s *rpcServer) call(r request) (any, error) {
 			}
 		}
 		o.Home = home
+		o.NoPlugins = o.NoPlugins || s.opts.NoPlugins
+		o.ExcludeBuiltins = append(o.ExcludeBuiltins, s.opts.ExcludeBuiltins...)
 		a, ch, err := g.Start(ctx, o)
 		if err != nil {
 			return nil, err

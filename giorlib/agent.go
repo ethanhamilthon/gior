@@ -21,6 +21,8 @@ type LuaFunction func(context.Context, []any) (any, error)
 type LuaPackage map[string]LuaFunction
 
 type Options struct {
+	ExcludeBuiltins                        []string
+	NoPlugins                              bool
 	Home, ID, CWD, Provider, Model, Effort string
 	Lua                                    string     `json:"-"` // Optional Lua source run before user plugins on every Start.
 	Package                                LuaPackage `json:"-"` // Functions for require("client"); nil means an empty module.
@@ -105,6 +107,8 @@ func Start(ctx context.Context, o Options) (*Agent, <-chan Event, error) {
 		}
 		a.info = Info{ID: newID(), CWD: cwd, Title: "New session", Provider: o.Provider, Model: o.Model, Effort: o.Effort}
 	}
+	a.tools.exclude = o.ExcludeBuiltins
+	a.tools.noPlugins = o.NoPlugins
 	if err = a.tools.init(ctx, home, a.info, o.Lua, o.Package); err != nil {
 		return fail(err)
 	}

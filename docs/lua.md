@@ -59,7 +59,7 @@ Calls are synchronous and block the shared plugin VM. Avoid long requests in lif
 
 ## REPL middleware
 
-During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `encode_json`, `decode_json`, `sh`, `grep`, `view`, `docs`, `print`, `io.write`) or an earlier `gior.fn`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
+During startup call `gior.wrap(name, function(next, ...) ... end)` for a built-in (`read`, `write`, `append`, `remove`, `edit`, `ls`, `glob`, `encode_json`, `decode_json`, `sh`, `grep`, `view`, `docs`, `print`) or an earlier `gior.fn`. Unknown names raise an error. The newest wrapper runs first. Pass arguments explicitly to `next`, change the return value, skip `next`, or raise an error. A later registration under the same name replaces the chain.
 
 ```lua
 local gior = require("gior")

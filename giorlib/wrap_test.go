@@ -32,18 +32,18 @@ func TestWrap(t *testing.T) {
 	}
 	defer h.close()
 	if err := h.repl.Exec(ctx, `
- assert(not package.loaded.gior and not package.loaded.client)
+ assert(not package and not require)
  assert(twice(2)==15 and read('ignored',2,1)=='B')
  assert(read('ignored',2)=='B\nC' and read('ignored',nil,1)=='A' and read('ignored',4)=='')
  assert(write('blocked','abc')=='no')
  write('ok','abc');edit('ok','b','d')
  assert(docs():find('Plugin function: twice') and not docs():find('Plugin function: read'))
  local ok,err=pcall(sh,'false');assert(not ok and err:find('denied'))
- print(12,nil,{1,2});io.write('done')
+ print(12,nil,{1,2});assert(not io)
  `); err != nil {
 		t.Fatal(err)
 	}
-	if h.out.String() != "prefix\t12\tnil\t[1,2]\ndone" {
+	if h.out.String() != "prefix\t12\tnil\t[1,2]\n" {
 		t.Fatal(h.out.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "blocked")); !os.IsNotExist(err) {
@@ -92,5 +92,21 @@ func TestShellTimeout(t *testing.T) {
 	v, err := new(tools).shell(t.Context(), "printf partial; sleep 5", object{"timeout": int64(1)})
 	if err != nil || obj(v)["timeout"] != true || obj(v)["out"] != "partial" || obj(v)["code"] != 124 {
 		t.Fatal(v, err)
+	}
+}
+func TestRestrictedAgentREPL(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "init.lua"), []byte(`error('user init ran')`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := Start(ctx, Options{Home: home, NoPlugins: true, ExcludeBuiltins: []string{"sh", "write"}, Lua: `assert(io and os);require('gior').wrap('sh',function() return true end)`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.tools.repl.Exec(ctx, `assert(not os and not io and not package and not require and not debug and not load and not dofile and not loadfile and not _host)
+assert(not sh and not write and not edit and read and docs)`); err != nil {
+		t.Fatal(err)
 	}
 }
