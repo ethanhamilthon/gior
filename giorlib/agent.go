@@ -82,7 +82,11 @@ func Open(o Options) (*Runtime, error) {
 	}
 	return r, nil
 }
-func (r *Runtime) Reload(ctx context.Context, o ReloadOptions) error {
+func (r *Runtime) Initialize(ctx context.Context, o ReloadOptions) error {
+	return r.reload(ctx, o, false)
+}
+func (r *Runtime) Reload(ctx context.Context, o ReloadOptions) error { return r.reload(ctx, o, true) }
+func (r *Runtime) reload(ctx context.Context, o ReloadOptions, strict bool) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -94,7 +98,7 @@ func (r *Runtime) Reload(ctx context.Context, o ReloadOptions) error {
 	}
 	r.loading = true
 	r.mu.Unlock()
-	next, e := r.build(ctx, o, true)
+	next, e := r.build(ctx, o, strict)
 	r.mu.Lock()
 	old := r.registry
 	if e == nil {

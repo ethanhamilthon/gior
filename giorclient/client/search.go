@@ -1,4 +1,4 @@
-package giorlib
+package client
 
 import (
 	"bufio"

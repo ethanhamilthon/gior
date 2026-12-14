@@ -161,7 +161,7 @@ func (r *Runtime) Data(ctx context.Context, key string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return decodeJSON(raw)
+	return DecodeJSON(raw)
 }
 func (r *Runtime) Keys(ctx context.Context) ([]string, error) {
 	return query[string](ctx, r.db, "SELECT json_quote(key) FROM data ORDER BY key")

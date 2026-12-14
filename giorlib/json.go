@@ -9,7 +9,7 @@ import (
 	"github.com/ethanhamilthon/gior/giorlib/internal/lua"
 )
 
-func decodeJSON(text string) (any, error) {
+func DecodeJSON(text string) (any, error) {
 	d := json.NewDecoder(strings.NewReader(text))
 	d.UseNumber()
 	var v any

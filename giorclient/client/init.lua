@@ -1,0 +1,27 @@
+local g=require('gior')
+local client=require('client')
+g.instruction('identity', 'You are Gior, a local coding agent. Inspect the project before editing. Prefer native helpers. Verify changes.')
+g.instruction('cwd',function() return 'Working directory: '..g.session.get().cwd end)
+local topics={
+    read='read(path[, firstLine[, lineCount]]) -> string. Lines start at 1.',
+    write='write(path, text) creates parents and overwrites. No implicit newline.',
+    edit='edit(path, old, new[, count]) literal substitution. Default 1, 0 replaces all.',
+    ls='ls(path=".") -> sorted entry names including dotfiles; directories end in /.',
+    glob='glob(pattern) -> sorted working-directory relative file paths. *, ?, classes and **. Skips .git and symlinks.',
+    append='append(path,data) creates parents and appends bytes without a newline.',
+    remove='remove(path) deletes one file, symlink or empty directory. No wildcard expansion.',
+    encode_json='encode_json(value) -> JSON text. {} is an object; decode_json("[]") makes an empty array.',
+    decode_json='decode_json(text) -> Lua value. JSON null is decode_json("null"), not nil.',
+    grep='grep(pattern,{path=".",glob="*",limit=200,ignore_case=false,context=0,before=n,after=n,files_only=false}) -> path:line:text or unique path array. Go regexp. path/glob accept lists; slash patterns relative to each root. before/after override context. Limit counts matches or files.',
+    sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds; returns partial output with timeout=true and code=124. No stdin.',
+    view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
+}
+local descriptions={}
+for name,desc in pairs(topics) do
+  if not client.excluded(name) then
+    g.fn(name,client[name=='view' and 'send_image' or name])
+    descriptions[#descriptions+1]=desc
+  end
+end
+table.sort(descriptions)
+g.instruction('tools',table.concat(descriptions,'\n'))
