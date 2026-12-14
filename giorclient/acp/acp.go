@@ -1,0 +1,179 @@
+// Package acp implements ACP v1 over newline-delimited JSON-RPC.
+package acp
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"github.com/ethanhamilthon/gior/giorclient/client"
+	g "github.com/ethanhamilthon/gior/giorlib"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+type object = map[string]any
+type request struct {
+	JSONRPC string
+	ID      json.RawMessage
+	Method  string
+	Params  struct {
+		SessionID, CWD string
+		Prompt         []struct{ Type, Text, Data string }
+	}
+}
+
+func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) error {
+	enc := json.NewEncoder(out)
+	var mu sync.Mutex
+	send := func(v object) error { mu.Lock(); defer mu.Unlock(); v["jsonrpc"] = "2.0"; return enc.Encode(v) }
+	o.Mode = "acp"
+	o.Module = g.Module{"emit": func(c g.CallContext, a []any) (any, error) {
+		return nil, send(object{"method": "session/update", "params": a[0]})
+	}}
+	c, e := client.Open(ctx, o)
+	if e != nil {
+		return e
+	}
+	var wg sync.WaitGroup
+	defer func() { c.Close(); wg.Wait() }()
+	sessions := map[string]g.Info{}
+	active := map[string]*g.Turn{}
+	var state sync.Mutex
+	scan := bufio.NewScanner(in)
+	scan.Buffer(nil, 16<<20)
+	for scan.Scan() {
+		var req request
+		if json.Unmarshal(scan.Bytes(), &req) != nil || req.JSONRPC != "2.0" {
+			if e = send(object{"id": nil, "error": object{"code": -32600, "message": "Invalid request"}}); e != nil {
+				return e
+			}
+			continue
+		}
+		p := req.Params
+		sid := p.SessionID
+		reply := func(value any, err error) error {
+			if len(req.ID) == 0 {
+				return nil
+			}
+			if err != nil {
+				return send(object{"id": req.ID, "error": object{"code": -32602, "message": err.Error()}})
+			}
+			return send(object{"id": req.ID, "result": value})
+		}
+		update := func(kind, text string) error {
+			return send(object{"method": "session/update", "params": object{"sessionId": sid, "update": object{"sessionUpdate": kind, "content": object{"type": "text", "text": text}}}})
+		}
+		switch req.Method {
+		case "initialize":
+			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.1.0"}}, nil)
+		case "session/new", "session/load":
+			cwd, err := filepath.EvalSymlinks(p.CWD)
+			if err != nil || cwd != c.Options.CWD {
+				e = reply(nil, errors.New("cwd must match process directory"))
+				break
+			}
+			if req.Method == "session/new" {
+				if err = c.Select(ctx, o); err != nil {
+					e = reply(nil, err)
+					break
+				}
+				sid = rand.Text()
+				sessions[sid] = c.Info()
+				e = reply(object{"sessionId": sid}, nil)
+			} else {
+				s, err := c.Get(ctx, sid)
+				if err != nil {
+					e = reply(nil, err)
+					break
+				}
+				sessions[sid] = s.Info
+				for _, rec := range s.Records {
+					if rec.Role == "user" {
+						update("user_message_chunk", rec.Text)
+					} else if rec.Role == "assistant" {
+						update("agent_message_chunk", rec.Text)
+					}
+				}
+				e = reply(object{}, nil)
+			}
+		case "session/cancel":
+			state.Lock()
+			if t := active[sid]; t != nil {
+				t.Stop()
+			}
+			state.Unlock()
+			e = reply(nil, nil)
+		case "session/prompt":
+			i, ok := sessions[sid]
+			if !ok {
+				e = reply(nil, errors.New("unknown session"))
+				break
+			}
+			var input g.Input
+			var text strings.Builder
+			for _, b := range p.Prompt {
+				switch b.Type {
+				case "text":
+					text.WriteString(b.Text)
+				case "image":
+					input.Images = append(input.Images, b.Data)
+				}
+			}
+			input.Text = text.String()
+			opts := g.TurnOptions{SessionID: i.ID, CWD: i.CWD, Input: input}
+			if i.ID == "" {
+				opts.Model = i.Model
+				opts.Provider = i.Provider
+				opts.Effort = i.Effort
+			}
+			t, err := c.Turn(ctx, opts)
+			if err != nil {
+				e = reply(nil, err)
+				break
+			}
+			i.ID = t.SessionID()
+			sessions[sid] = i
+			state.Lock()
+			active[sid] = t
+			state.Unlock()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				reason := "end_turn"
+				var failure error
+				for ev := range t.Event() {
+					switch ev.Kind {
+					case "text.delta":
+						update("agent_message_chunk", ev.Text)
+					case "reasoning.delta":
+						update("agent_thought_chunk", ev.Text)
+					case "error":
+						failure = errors.New(ev.Text)
+					case "turn.finished":
+						if ev.Text == "stopped" {
+							reason = "cancelled"
+						}
+					}
+				}
+				state.Lock()
+				if active[sid] == t {
+					delete(active, sid)
+				}
+				state.Unlock()
+				reply(object{"stopReason": reason}, failure)
+			}()
+		default:
+			if len(req.ID) > 0 {
+				e = send(object{"id": req.ID, "error": object{"code": -32601, "message": "Method not found"}})
+			}
+		}
+		if e != nil {
+			return e
+		}
+	}
+	return scan.Err()
+}
