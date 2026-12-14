@@ -97,7 +97,9 @@ func (m *ui) event(e g.Event) string {
 	case "turn.finished":
 		m.reasoning = nil
 		m.busy = false
-		m.a.Refresh(m.ctx)
+		if m.a != nil {
+			m.a.Refresh(m.ctx)
+		}
 		started := m.started
 		m.started = time.Time{}
 		if m.live.Len() > 0 {

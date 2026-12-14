@@ -7,7 +7,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/$name"
 cp "$binary" "$stage/$name/gior"
-cp README.md LICENSE VERSION scripts/install.sh giorlib/init.lua "$stage/$name/"
+cp README.md LICENSE VERSION scripts/install.sh "$stage/$name/"
 cp -R plugins docs "$stage/$name/"
 COPYFILE_DISABLE=1 tar -C "$stage" -czf "dist/$name.tar.gz" "$name"
 (cd dist; shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")

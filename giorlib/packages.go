@@ -237,6 +237,8 @@ func (g *registry) close() {
 	go func() {
 		for _, p := range g.machines {
 			<-p.tail
+		}
+		for _, p := range g.machines {
 			p.vm.Close()
 		}
 		close(done)

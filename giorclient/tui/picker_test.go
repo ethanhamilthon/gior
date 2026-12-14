@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"context"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +23,7 @@ func TestPickerSelectionVisible(t *testing.T) {
 		}
 	}
 }
-func pickerUI(t *testing.T, o g.Options) *ui {
+func pickerUI(t *testing.T, o client.Options) *ui {
 	t.Helper()
 	if o.Home == "" {
 		o.Home = t.TempDir()
@@ -32,7 +32,7 @@ func pickerUI(t *testing.T, o g.Options) *ui {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.a.Close)
+	t.Cleanup(func() { m.a.Close() })
 	m.width, m.height = 80, 24
 	return m
 }
@@ -43,14 +43,14 @@ func TestDirectoryPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, data := range map[string]string{
-		filepath.Join(home, "init.lua"):             `require('gior').mentions(function() return {aaa='extra'} end)`,
 		filepath.Join(root, ".hidden", "two words"): "", filepath.Join(root, ".gitignore"): "z", filepath.Join(root, "z"): "",
 	} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m := pickerUI(t, g.Options{Home: home, CWD: root})
+	m := pickerUI(t, client.Options{Home: home, CWD: root, Source: `require("tui").tag("aaa","extra")`})
+	root, _ = filepath.EvalSymlinks(root)
 	press := func(k string) any { return m.update(key{name: k}) }
 	load := func(k string) {
 		t.Helper()
@@ -98,7 +98,7 @@ func TestDirectoryPicker(t *testing.T) {
 }
 
 func TestProviderPicker(t *testing.T) {
-	m := pickerUI(t, g.Options{})
+	m := pickerUI(t, client.Options{})
 	press := func(names ...string) {
 		t.Helper()
 		for _, name := range names {
@@ -132,18 +132,18 @@ func TestProviderPicker(t *testing.T) {
 	press("down", "enter", "esc", "enter", "enter", "enter", "enter")
 	m.update(key{text: "/v1"})
 	press("enter", "enter")
-	ps, err := g.ListProviders(m.ctx, m.home)
+	ps, err := m.a.Providers(m.ctx)
 	if err != nil || len(ps) != 1 || ps[0].Key != "SECRET" || !strings.HasSuffix(ps[0].URL, "/v1") {
 		t.Fatal("edit failed", err)
 	}
-	press("down", "enter", "down", "enter", "enter", "enter", "down", "enter")
-	if len(m.pick.all) != 1 {
-		t.Fatal(m.pick)
+	press("down", "enter", "down", "enter", "enter", "enter", "down")
+	if got := m.update(key{name: "enter"}); got != line(welcome) {
+		t.Fatal(got)
 	}
 }
 
 func TestSlashFallback(t *testing.T) {
-	m := pickerUI(t, g.Options{Provider: "missing", Model: "demo"})
+	m := pickerUI(t, client.Options{Provider: "missing", Model: "demo"})
 	for _, text := range []string{"/copy", "/pick", "/help", "/plugins", "/users/demo", "/something else  "} {
 		m.input.SetValue(text)
 		if isCommand(text) || m.slash() != nil {
@@ -177,7 +177,7 @@ func TestRootMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	m := pickerUI(t, g.Options{CWD: root, Lua: `require('gior').mentions(function() require('client').count();return {special='extra'} end)`, Package: g.LuaPackage{"count": func(context.Context, []any) (any, error) { calls.Add(1); return nil, nil }}})
+	m := pickerUI(t, client.Options{CWD: root, Source: `require('tui').count();require('tui').tag('special','extra')`, Module: g.Module{"count": func(g.CallContext, []any) (any, error) { calls.Add(1); return nil, nil }}})
 	check := func(k, label string, n int32, extra bool) {
 		t.Helper()
 		m.update(m.update(key{name: k}).(func() any)())
@@ -190,8 +190,8 @@ func TestRootMentions(t *testing.T) {
 	check("tab", "two/", 1, false)
 	check("tab", "three/", 1, false)
 	check("backspace", "two/", 1, false)
-	check("backspace", "one/", 2, true)
+	check("backspace", "one/", 1, true)
 	m.update(key{name: "esc"})
 	m.busy = true
-	check("@", "one/", 2, false)
+	check("@", "one/", 1, false)
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
+	"github.com/ethanhamilthon/gior/giorclient/rpc"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"os"
 	"path/filepath"
@@ -15,10 +17,10 @@ import (
 
 func TestRPC(t *testing.T) {
 	var in, out bytes.Buffer
-	for i, method := range []string{"listSessions", "listPlugins", "start", "info", "mentions", "stop", "close", "start", "close"} {
+	for i, method := range []string{"listSessions", "listPlugins", "start", "info", "reload", "listProviders", "close", "start", "close"} {
 		fmt.Fprintf(&in, `{"jsonrpc":"2.0","method":%q,"id":%d}`+"\n", method, i)
 	}
-	if err := serve(t.Context(), g.Options{Home: t.TempDir()}, &in, &out); err != nil {
+	if err := rpc.Serve(t.Context(), client.Options{Home: t.TempDir()}, &in, &out); err != nil {
 		t.Fatal(err)
 	}
 	decoder := json.NewDecoder(&out)
@@ -58,15 +60,18 @@ func TestRPCInvalidInputAndEOF(t *testing.T) {
 {"jsonrpc":"2.0","method":"stop"}
 `)
 	var out bytes.Buffer
-	if err := serve(t.Context(), g.Options{Home: t.TempDir()}, in, &out); err != nil {
+	if err := rpc.Serve(t.Context(), client.Options{Home: t.TempDir()}, in, &out); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	dec := json.NewDecoder(&out)
 	for dec.More() {
 		var r struct {
-			ID     json.RawMessage
-			Error  rpcError
+			ID    json.RawMessage
+			Error struct {
+				Code    int
+				Message string
+			}
 			Method string
 		}
 		if err := dec.Decode(&r); err != nil {
@@ -83,7 +88,7 @@ func TestRPCInvalidInputAndEOF(t *testing.T) {
 
 func TestCommands(t *testing.T) {
 	ctx := t.Context()
-	o := g.Options{Home: t.TempDir()}
+	o := client.Options{Home: t.TempDir()}
 	m, err := newUI(ctx, o)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +109,8 @@ func TestPickersAndHistory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "sample.go"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), CWD: dir})
+	m, err := newUI(t.Context(), client.Options{Home: t.TempDir(), CWD: dir})
+	dir, _ = filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +146,8 @@ func TestPickersAndHistory(t *testing.T) {
 	}
 	press("esc")
 	m.submit("/resume")
-	if m.pick == nil {
-		t.Fatal("session picker")
+	if m.pick != nil {
+		t.Fatal("unprompted sessions must not be persisted")
 	}
 	press("esc")
 	m.update(modelList{token: m.request, ids: []string{"demo-model"}})
@@ -151,7 +157,7 @@ func TestPickersAndHistory(t *testing.T) {
 	}
 }
 func TestInline(t *testing.T) {
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir()})
+	m, err := newUI(t.Context(), client.Options{Home: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +188,7 @@ func TestInline(t *testing.T) {
 	for _, e := range []g.Event{{Kind: "text.delta", Text: "one\ntw"}, {Kind: "text.delta", Text: "o"}, {Kind: "turn.finished", Text: "completed"}} {
 		got += m.event(e)
 	}
-	if got != "one\ntwo\n" || m.last != "one\ntwo" {
+	if got != "\none\ntwo\n" || m.last != "one\ntwo" {
 		t.Fatal(got, m.last)
 	}
 }

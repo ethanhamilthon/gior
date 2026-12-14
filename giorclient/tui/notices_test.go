@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"net/http"
 	"net/http/httptest"
@@ -39,10 +40,10 @@ func TestCommandNotices(t *testing.T) {
 		fmt.Fprintln(w, `data: {"choices":[{"message":{"content":"PastReply"}}]}`)
 	}))
 	defer srv.Close()
-	m := pickerUI(t, g.Options{})
+	m := pickerUI(t, client.Options{})
 	defer func() { m.a.Close() }()
 	id := m.a.Info().ID
-	if m.initial != "" {
+	if !strings.Contains(m.initial, welcome) {
 		t.Fatal(m.initial)
 	}
 	submit := func(cmd string) any {
@@ -86,8 +87,9 @@ func TestCommandNotices(t *testing.T) {
 			break
 		}
 	}
+	id = m.a.Info().ID
 	got := submit("/new")
-	check(got, "new session "+m.a.Info().ID)
+	check(got, "new session")
 	header := muted + "-- resumed session " + id + reset + "\n"
 	replay := func(s string) {
 		t.Helper()
@@ -99,8 +101,8 @@ func TestCommandNotices(t *testing.T) {
 	submit("/resume")
 	m.update(key{text: id})
 	replay(press("enter").(string))
-	replay(pickerUI(t, g.Options{Home: m.home, ID: id}).initial)
-	snap, err := g.GetSession(m.ctx, m.home, id)
+	replay(pickerUI(t, client.Options{Home: m.home, ID: id}).initial)
+	snap, err := m.a.Get(m.ctx, id)
 	if err != nil || len(snap.Records) != 2 {
 		t.Fatal(err, snap)
 	}
@@ -111,7 +113,7 @@ func TestCommandNotices(t *testing.T) {
 func TestProviderModelPicker(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"data":[{"id":"shared"}]}`) }))
 	defer srv.Close()
-	m := pickerUI(t, g.Options{})
+	m := pickerUI(t, client.Options{})
 	defer m.a.Close()
 	for _, name := range []string{"first", "second"} {
 		if _, err := m.submit("/connect add " + name + " chat " + srv.URL + " SECRET"); err != nil {

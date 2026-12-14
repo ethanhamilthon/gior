@@ -36,7 +36,9 @@ func common(o Options) g.Module {
 			if o.Track != nil {
 				arg := ""
 				if len(a) > 0 {
-					arg, _ = a[0].(string)
+					if op != "encode_json" && op != "decode_json" {
+						arg, _ = a[0].(string)
+					}
 				}
 				o.Track(c.Context, []any{"start", op, arg, o.CWD})
 			}
@@ -175,7 +177,6 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	default:
 		return nil, errors.New("unknown function")
 	}
-	return nil, nil
 }
 
 type shellOutput struct {

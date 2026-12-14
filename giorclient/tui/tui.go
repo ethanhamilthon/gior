@@ -129,7 +129,7 @@ func newUI(ctx context.Context, o client.Options) (*ui, error) {
 	for _, v := range commands {
 		fmt.Fprintf(&help, "%s: %s\n", v.label, v.value)
 	}
-	o.Source = fmt.Sprintf("require('gior').skill({name='commands',desc='Interactive commands',body=%q})", help.String())
+	o.Source += "\n" + fmt.Sprintf("require('gior').skill({name='commands',desc='Interactive commands',body=%q})", help.String())
 	a, e := client.Open(ctx, o)
 	if e != nil {
 		return nil, e

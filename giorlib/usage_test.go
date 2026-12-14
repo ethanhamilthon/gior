@@ -33,41 +33,33 @@ func TestCacheSessionTotals(t *testing.T) {
 		t.Run(proto, func(t *testing.T) {
 			ctx := t.Context()
 			wire := make(chan string, 1)
-			o, a, ch := fixture(t, proto, func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, <-wire) })
+			rt, o := fixture(t, proto, func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, <-wire) })
 			turn := func(input, hit int, want Usage) {
 				t.Helper()
 				wire <- usageWire(proto, input, hit)
-				if err := a.Prompt(ctx, "hi"); err != nil {
-					t.Fatal(err)
+				a := begin(t, rt, o)
+				o.SessionID = a.SessionID()
+				ev := wait(t, a.Event(), "turn.finished")
+				for range a.Event() {
 				}
-				ev := wait(t, ch, "turn.finished")
 				if *ev.Usage != want {
 					t.Fatal(*ev.Usage, want)
 				}
 			}
 			start := func(id string) {
 				t.Helper()
-				a.Close()
-				o.ID = id
-				var err error
-				a, ch, err = Start(ctx, o)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(a.Close)
+				o.SessionID = id
 			}
 			for _, hit := range []int{-1, 999} {
 				turn(1000, hit, Usage{Input: 1000, Cached: max(0, hit), CacheBase: map[int]int{-1: 0, 999: 1000}[hit], Context: 1000, LastCached: max(0, hit), LastCacheBase: map[int]int{-1: 0, 999: 1000}[hit]})
 				start("")
-				if a.Info().Usage != (Usage{}) {
-					t.Fatal(a.Info())
-				}
+
 			}
 			miss := Usage{Input: 100, CacheBase: 100, Context: 100, LastCacheBase: 100}
 			turn(100, 0, miss)
-			start(a.Info().ID)
-			if a.Info().Usage != miss {
-				t.Fatal(a.Info())
+			s, err := rt.Session(ctx, o.SessionID)
+			if err != nil || s.Info.Usage != miss {
+				t.Fatal(err, s.Info)
 			}
 			turn(900, 900, Usage{Input: 1000, Cached: 900, CacheBase: 1000, Context: 900, LastCached: 900, LastCacheBase: 900})
 			turn(500, -1, Usage{Input: 1500, Cached: 900, CacheBase: 1000, Context: 500})

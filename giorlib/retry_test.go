@@ -63,8 +63,9 @@ func TestRetryStream(t *testing.T) {
 	}
 }
 func TestStopRetry(t *testing.T) {
-	_, a, ch := fixture(t, "chat", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
-	a.Prompt(t.Context(), "go")
+	rt, o := fixture(t, "chat", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
+	a := begin(t, rt, o)
+	ch := a.Event()
 	wait(t, ch, "stream.retry")
 	a.Stop()
 	if wait(t, ch, "turn.finished").Text != "stopped" {

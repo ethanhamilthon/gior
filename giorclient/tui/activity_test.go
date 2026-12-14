@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +25,7 @@ func TestActivityAndSteering(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			args, _ := json.Marshal(map[string]string{"code": `write('x','a\nb\n');edit('x','b','c\nd');assert(not pcall(edit,'x','missing','something'));print(read('x'),docs('grep'));assert(not pcall(read,'missing'))
+			args, _ := json.Marshal(map[string]string{"code": `write('x','a\nb\n');edit('x','b','c\nd');assert(not pcall(edit,'x','missing','something'));print(read('x'));assert(not pcall(read,'missing'))
 assert(#ls()>0 and glob('x')[1]=='x')
 append('x','e\n'); remove('x')
 assert(decode_json(encode_json('private'))=='private')`})
@@ -43,10 +44,15 @@ assert(decode_json(encode_json('private'))=='private')`})
 		}
 	}()
 	ctx := t.Context()
-	if err := g.SaveProvider(ctx, dir, g.Provider{Name: "demo", Protocol: "chat", URL: srv.URL}); err != nil {
+	rt, err := g.Open(g.Options{Database: dir + "/main.db"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := newUI(ctx, g.Options{Home: dir, CWD: dir, Provider: "demo", Model: "model"})
+	defer rt.Close()
+	if err := rt.SaveProvider(ctx, g.Provider{Name: "demo", Protocol: "chat", URL: srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newUI(ctx, client.Options{Home: dir, CWD: dir, Provider: "demo", Model: "model"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +94,7 @@ assert(decode_json(encode_json('private'))=='private')`})
 	if e := wait("tool.finished"); !strings.HasPrefix(e.Text, "a\nc\nd\n") {
 		t.Fatal(e.Text)
 	}
-	if p := m.tracker.snapshot(); p.current != "decode_json" || p.operation != 12 || p.removed != 5 || p.added != 5 {
+	if p := m.tracker.snapshot(); p.current != "decode_json" || p.operation != 11 || p.removed != 5 || p.added != 5 {
 		t.Fatalf("%+v", p)
 	}
 	if e := wait("input.accepted"); e.Text != `adjust @"/docs/my skill.md"` {

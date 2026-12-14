@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var commands = []choice{{"/reload", "reload packages"}, {"/connect", "manage providers"}, {"/model", "switch model"}, {"/effort", "reasoning effort"}, {"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/quit", "exit"}}
+var commands = []choice{{"/connect", "manage providers"}, {"/model", "switch model"}, {"/effort", "reasoning effort"}, {"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/reload", "reload packages"}, {"/quit", "exit"}}
 
 func isCommand(text string) bool {
 	name, _, _ := strings.Cut(text, " ")

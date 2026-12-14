@@ -2,13 +2,14 @@ package tui
 
 import (
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"strings"
 	"testing"
 )
 
 func TestSystemFrames(t *testing.T) {
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Lua: `assert(require("gior").builtin.docs("commands"):find("/model"))`})
+	m, err := newUI(t.Context(), client.Options{Home: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestStepMarkdownRetry(t *testing.T) {
 	}
 }
 func TestBusyCommands(t *testing.T) {
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir(), Model: "original"})
+	m, err := newUI(t.Context(), client.Options{Home: t.TempDir(), Model: "original"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestRedrawAfterMultilineSubmit(t *testing.T) {
 	}
 }
 func TestStreamingLua(t *testing.T) {
-	m, err := newUI(t.Context(), g.Options{Home: t.TempDir()})
+	m, err := newUI(t.Context(), client.Options{Home: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
