@@ -7,26 +7,28 @@ import (
 )
 
 // CompletionOptions selects a configured provider and model independently of any session.
-type CompletionOptions struct{ Home, Provider, Model, Effort, System string }
+type CompletionOptions struct {
+	Images                          []string
+	Provider, Model, Effort, System string
+}
 
 // Complete returns one tool-free assistant response and per-request token usage.
-func Complete(ctx context.Context, prompt string, opts CompletionOptions) (string, Usage, error) {
+func (r *Runtime) Complete(ctx context.Context, prompt string, opts CompletionOptions) (string, Usage, error) {
 	if opts.Provider == "" || opts.Model == "" {
 		return "", Usage{}, errors.New("provider and model required")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", Usage{}, err
 	}
-	db, err := open(opts.Home)
+	in, err := (Input{prompt, opts.Images}).record()
 	if err != nil {
 		return "", Usage{}, err
 	}
-	p, err := lookupProvider(ctx, db, opts.Provider)
-	db.Close()
+	p, err := lookupProvider(ctx, r.db, opts.Provider)
 	if err != nil {
 		return "", Usage{}, err
 	}
-	body := payload(p.Protocol, Info{Model: opts.Model, Effort: opts.Effort}, opts.System, []Record{{Role: "user", Text: prompt}}, false)
+	body := payload(p.Protocol, Info{Model: opts.Model, Effort: opts.Effort}, opts.System, []Record{in}, false)
 	rec, u, err := sendStream(ctx, p, body, func(string, string) {})
 	if ctx.Err() != nil {
 		return "", Usage{}, ctx.Err()

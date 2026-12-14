@@ -8,28 +8,36 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"io"
-	"os"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
 )
 
-func viewImage(path string) (Image, error) {
+type Input struct {
+	Text   string
+	Images []string
+}
+
+func (in Input) record() (Record, error) {
+	r := Record{Role: "user", Text: in.Text}
+	if in.Text == "" && len(in.Images) == 0 {
+		return r, fmt.Errorf("empty input")
+	}
+	for _, s := range in.Images {
+		i, e := validateImage(s)
+		if e != nil {
+			return r, e
+		}
+		r.Images = append(r.Images, i)
+	}
+	return r, nil
+}
+func validateImage(data string) (Image, error) {
 	const maxBytes, maxSide = 2 << 20, 2800
-	f, err := os.Open(path)
-	if err != nil {
-		return Image{}, err
+	if len(data) > base64.StdEncoding.EncodedLen(maxBytes) {
+		return Image{}, fmt.Errorf("image exceeds 2 MiB")
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return Image{}, err
-	}
-	if info.Size() > maxBytes {
-		return Image{}, fmt.Errorf("image is %d bytes; maximum is 2 MiB", info.Size())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	b, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return Image{}, err
 	}
@@ -42,6 +50,9 @@ func viewImage(path string) (Image, error) {
 	}
 	if max(cfg.Width, cfg.Height) > maxSide {
 		return Image{}, fmt.Errorf("image is %dx%d; maximum is %d px per side", cfg.Width, cfg.Height, maxSide)
+	}
+	if _, _, err = image.Decode(bytes.NewReader(b)); err != nil {
+		return Image{}, err
 	}
 	return Image{"image/" + format, base64.StdEncoding.EncodeToString(b)}, nil
 }

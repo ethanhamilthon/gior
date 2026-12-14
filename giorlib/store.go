@@ -14,6 +14,8 @@ import (
 )
 
 type Info struct {
+	CreatedAt, UpdatedAt                    int64
+	Active                                  bool
 	ID, Title, CWD, Provider, Model, Effort string
 	Usage                                   Usage
 }
@@ -21,23 +23,6 @@ type Usage struct{ Input, Output, Cached, CacheBase, Context, LastCached, LastCa
 type Provider struct {
 	Name, Protocol, URL string
 	Key                 string `json:",omitempty"`
-}
-
-// Old databases stored the literal entered by the user under KeyEnv.
-func (p *Provider) UnmarshalJSON(data []byte) error {
-	type fields Provider
-	var row struct {
-		fields
-		KeyEnv string
-	}
-	if err := json.Unmarshal(data, &row); err != nil {
-		return err
-	}
-	*p = Provider(row.fields)
-	if p.Key == "" {
-		p.Key = row.KeyEnv
-	}
-	return nil
 }
 
 type Image struct{ MIME, Data string }
@@ -55,24 +40,32 @@ type Snapshot struct {
 	Records []Record
 }
 
-func open(home string) (*sql.DB, error) {
-	if home == "" {
-		return nil, errors.New("home required")
+func open(path string) (*sql.DB, error) {
+	if path == "" {
+		return nil, errors.New("database required")
 	}
-	if err := os.MkdirAll(home, 0700); err != nil {
-		return nil, err
+	dsn := path
+	if path != ":memory:" {
+		abs, e := filepath.Abs(path)
+		if e != nil {
+			return nil, e
+		}
+		f, e := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
+		if e != nil {
+			return nil, e
+		}
+		f.Close()
+		u := url.URL{Scheme: "file", Path: abs}
+		dsn = u.String() + "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
 	}
-	path, err := filepath.Abs(filepath.Join(home, "gior.db"))
-	if err != nil {
-		return nil, err
-	}
-	uri := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite3", uri.String()+"?_busy_timeout=5000&_journal_mode=WAL")
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, updated INTEGER,data TEXT);
+ CREATE TABLE IF NOT EXISTS data(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS locks(session TEXT PRIMARY KEY,pid INTEGER,owner TEXT);
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY,session TEXT,data TEXT);
  CREATE INDEX IF NOT EXISTS ordered ON history(session,seq);
  CREATE TABLE IF NOT EXISTS providers(name TEXT PRIMARY KEY,data TEXT)`)
@@ -107,16 +100,8 @@ func query[T any](ctx context.Context, db querier, q string, args ...any) ([]T, 
 	}
 	return out, rows.Err()
 }
-func list[T any](ctx context.Context, home, q string) ([]T, error) {
-	db, err := open(home)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	return query[T](ctx, db, q)
-}
-func ListSessions(ctx context.Context, home string) ([]Info, error) {
-	return list[Info](ctx, home, "SELECT data FROM sessions ORDER BY updated DESC")
+func (r *Runtime) Sessions(ctx context.Context) ([]Info, error) {
+	return query[Info](ctx, r.db, "SELECT json_set(data,'$.Active',json(CASE WHEN EXISTS(SELECT 1 FROM locks WHERE session=id) THEN 'true' ELSE 'false' END)) FROM sessions ORDER BY updated DESC")
 }
 func lookupProvider(ctx context.Context, db *sql.DB, name string) (Provider, error) {
 	var raw []byte
@@ -127,16 +112,11 @@ func lookupProvider(ctx context.Context, db *sql.DB, name string) (Provider, err
 	err := json.Unmarshal(raw, &p)
 	return p, err
 }
-func ListProviders(ctx context.Context, home string) ([]Provider, error) {
-	return list[Provider](ctx, home, "SELECT data FROM providers ORDER BY name")
+func (r *Runtime) Providers(ctx context.Context) ([]Provider, error) {
+	return query[Provider](ctx, r.db, "SELECT data FROM providers ORDER BY name")
 }
-func GetSession(ctx context.Context, home, id string) (Snapshot, error) {
-	db, err := open(home)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	defer db.Close()
-	return load(ctx, db, id)
+func (r *Runtime) Session(ctx context.Context, id string) (Snapshot, error) {
+	return load(ctx, r.db, id)
 }
 func load(ctx context.Context, db *sql.DB, id string) (s Snapshot, err error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -155,7 +135,7 @@ func load(ctx context.Context, db *sql.DB, id string) (s Snapshot, err error) {
 	s.Records, err = query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
 	return
 }
-func SaveProvider(ctx context.Context, home string, p Provider) error {
+func (r *Runtime) SaveProvider(ctx context.Context, p Provider) error {
 	if p.Name == "" || p.URL == "" || (p.Protocol != "chat" && p.Protocol != "responses" && p.Protocol != "messages") {
 		return errors.New("need name, URL and protocol chat/responses/messages")
 	}
@@ -164,35 +144,37 @@ func SaveProvider(ctx context.Context, home string, p Provider) error {
 		return errors.New("expected HTTP(S) base URL without credentials, query or fragment")
 	}
 	p.URL = strings.TrimRight(p.URL, "/")
-	db, err := open(home)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
 	data, _ := json.Marshal(p)
-	_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO providers VALUES(?,?)", p.Name, string(data))
+	_, err = r.db.ExecContext(ctx, "INSERT OR REPLACE INTO providers VALUES(?,?)", p.Name, string(data))
 	return err
 }
-func DeleteProvider(ctx context.Context, home, name string) error {
-	db, err := open(home)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	_, err = db.ExecContext(ctx, "DELETE FROM providers WHERE name=?", name)
+func (r *Runtime) DeleteProvider(ctx context.Context, name string) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM providers WHERE name=?", name)
 	return err
 }
-func ListPlugins(home string) ([]string, error) {
-	dir := filepath.Join(home, "plugins")
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+func (r *Runtime) Data(ctx context.Context, key string) (any, error) {
+	var raw string
+	e := r.db.QueryRowContext(ctx, "SELECT value FROM data WHERE key=?", key).Scan(&raw)
+	if e == sql.ErrNoRows {
+		return nil, nil
 	}
-	names := []string{}
-	for _, f := range entries {
-		if st, e := os.Stat(filepath.Join(dir, f.Name(), "init.lua")); e == nil && st.Mode().IsRegular() {
-			names = append(names, f.Name())
-		}
+	if e != nil {
+		return nil, e
 	}
-	return names, nil
+	return decodeJSON(raw)
+}
+func (r *Runtime) Keys(ctx context.Context) ([]string, error) {
+	return query[string](ctx, r.db, "SELECT json_quote(key) FROM data ORDER BY key")
+}
+func (r *Runtime) SetData(ctx context.Context, key string, v any) error {
+	if v == nil {
+		_, e := r.db.ExecContext(ctx, "DELETE FROM data WHERE key=?", key)
+		return e
+	}
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	_, e = r.db.ExecContext(ctx, "INSERT OR REPLACE INTO data VALUES(?,?)", key, string(raw))
+	return e
 }

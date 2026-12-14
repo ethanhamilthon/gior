@@ -25,7 +25,7 @@ func imageBlock(proto string, img Image) object {
 }
 func payload(p string, i Info, system string, history []Record, tools bool) object {
 	schema := object{"type": "object", "properties": object{"code": object{"type": "string"}}, "required": []string{"code"}, "additionalProperties": false}
-	fn := object{"name": "lua", "description": "Execute Lua 5.4; print results.", "parameters": schema}
+	fn := object{"name": "lua", "description": "Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output and skill(name) to read instructions. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.", "parameters": schema}
 	body := object{"model": i.Model, "stream": true}
 	var msgs []any
 	effort := i.Effort
