@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	g "github.com/ethanhamilthon/gior/giorlib"
@@ -67,6 +67,12 @@ func (m *ui) selection(k key) any {
 			return m.providerAction(p, selected)
 		}
 		m.pick = nil
+		if p.command == "trust" {
+			if e := m.a.Trust(m.ctx, selected == "yes"); e != nil {
+				return line(e.Error())
+			}
+			return nil
+		}
 		if p.command == "@" {
 			item := p.matches[p.index]
 			label, plugin := p.pluginNames[item]

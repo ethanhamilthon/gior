@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -97,6 +97,7 @@ func (m *ui) event(e g.Event) string {
 	case "turn.finished":
 		m.reasoning = nil
 		m.busy = false
+		m.a.Refresh(m.ctx)
 		started := m.started
 		m.started = time.Time{}
 		if m.live.Len() > 0 {
@@ -115,7 +116,7 @@ func (m *ui) event(e g.Event) string {
 		if m.pending != (g.Settings{}) {
 			settings := m.pending
 			m.pending = g.Settings{}
-			if err := m.a.Update(m.ctx, settings); err != nil {
+			if err := m.a.Change(m.ctx, settings); err != nil {
 				out += m.message(system("error: " + flat(err.Error())))
 			}
 		}

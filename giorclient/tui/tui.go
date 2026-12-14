@@ -1,12 +1,15 @@
-package main
+package tui
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/atotto/clipboard"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
-	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +33,7 @@ type ui struct {
 	selected                         int
 	ctx                              context.Context
 	home                             string
-	a                                *g.Agent
+	a                                *client.Client
 	events                           <-chan g.Event
 	input                            editor
 	wrapped                          composerCache
@@ -85,7 +88,7 @@ func (m *ui) change(settings g.Settings, action, value string) (any, error) {
 		}
 		return notice("next request: "+action, value), nil
 	}
-	if err := m.a.Update(m.ctx, settings); err != nil {
+	if err := m.a.Change(m.ctx, settings); err != nil {
 		return nil, err
 	}
 	if settings.Model != "" {
@@ -100,21 +103,52 @@ func system(s string) string {
 	return muted + "-- " + s + reset
 }
 func line(s string) any { return system(flat(s)) }
-func newUI(ctx context.Context, o g.Options) (*ui, error) {
+func Run(ctx context.Context, o client.Options) error {
+	m, e := newUI(ctx, o)
+	if e != nil {
+		return e
+	}
+	defer m.a.Close()
+	return m.run()
+}
+
+const welcome = "Welcome to Gior\nNo providers configured. The agent cannot run without a provider. Use /connect to add one."
+
+func (m *ui) trustPicker() {
+	if m.a.NeedsTrust {
+		m.choose("Trust local plugins: "+strings.Join(m.a.Local, ", ")+"?", "trust", []choice{{"No", "no"}, {"Yes", "yes"}})
+	}
+}
+func newUI(ctx context.Context, o client.Options) (*ui, error) {
 	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24}
 	m.size()
-	if err := m.start(o); err != nil {
-		return nil, err
+	o.Mode = "tui"
+	m.tracker = new(tracker)
+	o.Track = m.tracker.info
+	var help strings.Builder
+	for _, v := range commands {
+		fmt.Fprintf(&help, "%s: %s\n", v.label, v.value)
 	}
+	o.Source = fmt.Sprintf("require('gior').skill({name='commands',desc='Interactive commands',body=%q})", help.String())
+	a, e := client.Open(ctx, o)
+	if e != nil {
+		return nil, e
+	}
+	m.a = a
+	if e = m.start(o); e != nil {
+		a.Close()
+		return nil, e
+	}
+	m.trustPicker()
 	return m, nil
 }
-func (m *ui) start(o g.Options) error {
+func (m *ui) start(o client.Options) error {
 	if m.busy {
 		return g.ErrBusy
 	}
 	var log strings.Builder
 	if o.ID != "" {
-		s, err := g.GetSession(m.ctx, m.home, o.ID)
+		s, err := m.a.Get(m.ctx, o.ID)
 		if err != nil {
 			return err
 		}
@@ -129,34 +163,21 @@ func (m *ui) start(o g.Options) error {
 			}
 		}
 	}
-	track := new(tracker)
-	o.Package = maps.Clone(o.Package)
-	if o.Package == nil {
-		o.Package = g.LuaPackage{}
-	}
-	o.Package["info"] = track.info
-	var commandHelp strings.Builder
-	for _, c := range commands {
-		fmt.Fprintf(&commandHelp, "%s: %s\n", c.label, c.value)
-	}
-	o.Lua = fmt.Sprintf("require('gior').docs('commands',%q)\n", commandHelp.String()) + "do\n" + activityLua + "\nend\n" + o.Lua
-	a, ch, err := g.Start(m.ctx, o)
-	if err != nil {
+	if err := m.a.Select(m.ctx, o); err != nil {
 		return err
 	}
-	if m.a != nil {
-		m.a.Close()
-	}
+	m.events = nil
 	m.images = imageStore{}
-	m.tracker = track
 	m.steering = ""
 	m.awaitingFirst = false
 	m.exclude, m.noPlugins = o.ExcludeBuiltins, o.NoPlugins
-	m.a = a
-	m.events = ch
+
 	m.initial = ""
 	if o.ID != "" {
-		m.initial = notice("resumed session", a.Info().ID) + "\n" + log.String()
+		m.initial = notice("resumed session", m.a.Info().ID) + "\n" + log.String()
+	}
+	if ps, e := m.a.Providers(m.ctx); e == nil && len(ps) == 0 {
+		m.initial += welcome + "\n"
 	}
 	m.request++
 	m.pick = nil
@@ -322,6 +343,12 @@ func (m *ui) submit(text string) (any, error) {
 		}
 	}
 	switch cmd {
+	case "/reload":
+		if err := m.a.Reload(ctx); err != nil {
+			return nil, err
+		}
+		m.trustPicker()
+		return line("Packages reloaded"), nil
 	case "/quit":
 		return quit{}, nil
 	case "/connect":
@@ -333,12 +360,12 @@ func (m *ui) submit(text string) (any, error) {
 			if len(args) > 4 {
 				p.Key = args[4]
 			}
-			if err := g.SaveProvider(ctx, home, p); err != nil {
+			if err := m.a.SaveProvider(ctx, p); err != nil {
 				return nil, err
 			}
 			arg = p.Name
 		}
-		ps, err := g.ListProviders(ctx, home)
+		ps, err := m.a.Providers(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -355,7 +382,7 @@ func (m *ui) submit(text string) (any, error) {
 		if arg != "" {
 			return m.change(g.Settings{Model: arg}, "model changed to", arg)
 		}
-		ps, err := g.ListProviders(ctx, home)
+		ps, err := m.a.Providers(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -367,7 +394,7 @@ func (m *ui) submit(text string) (any, error) {
 		return func() any { return listModels(ctx, ps, token) }, nil
 	case "/effort":
 		if arg == "" {
-			for _, level := range strings.Fields("none minimal low medium high xhigh") {
+			for _, level := range strings.Fields("none low medium high xhigh max") {
 				choices = append(choices, choice{level, level})
 			}
 			return m.choose("reasoning effort", "/effort", choices), nil
@@ -375,7 +402,7 @@ func (m *ui) submit(text string) (any, error) {
 		return m.change(g.Settings{Effort: arg}, "reasoning effort set to", arg)
 	case "/resume", "/new":
 		if cmd == "/resume" && arg == "" {
-			sessions, err := g.ListSessions(ctx, home)
+			sessions, err := m.a.LocalSessions(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -384,7 +411,7 @@ func (m *ui) submit(text string) (any, error) {
 			}
 			return m.choose("sessions", "/resume", choices), nil
 		}
-		o := g.Options{NoPlugins: m.noPlugins, ExcludeBuiltins: m.exclude, Home: home, Provider: i.Provider, Model: i.Model, Effort: i.Effort}
+		o := client.Options{NoPlugins: m.noPlugins, ExcludeBuiltins: m.exclude, Home: home, Provider: i.Provider, Model: i.Model, Effort: i.Effort}
 		if cmd == "/resume" {
 			o.ID = arg
 		}
@@ -396,8 +423,28 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		return m.initial, nil
 	default:
-		if err := m.a.Prompt(ctx, text); err != nil {
-			return nil, err
+		in := g.Input{Text: text}
+		for n := 1; n <= m.images.count; n++ {
+			path := filepath.Join(m.images.dir, fmt.Sprintf("image-%d.png", n))
+			if strings.Contains(text, path) {
+				b, e := os.ReadFile(path)
+				if e != nil {
+					return nil, e
+				}
+				in.Images = append(in.Images, base64.StdEncoding.EncodeToString(b))
+			}
+		}
+		if m.busy {
+			if e := m.a.Current().Steer(in); e != nil {
+				return nil, e
+			}
+		} else {
+			m.tracker.info(ctx, []any{"reset"})
+			t, e := m.a.Prompt(ctx, in)
+			if e != nil {
+				return nil, e
+			}
+			m.events = t.Event()
 		}
 		if !m.busy {
 			m.awaitingFirst = true

@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"strings"
@@ -22,7 +22,7 @@ func (m *ui) providers(ps []g.Provider) any {
 	return m.choose("providers", "/connect", all)
 }
 func (m *ui) refreshProviders() any {
-	ps, err := g.ListProviders(m.ctx, m.home)
+	ps, err := m.a.Providers(m.ctx)
 	if err != nil {
 		return line(err.Error())
 	}
@@ -36,7 +36,7 @@ func (m *ui) providerAction(p *picker, value string) any {
 			m.pick = nil
 			return nil
 		}
-		ps, err := g.ListProviders(m.ctx, m.home)
+		ps, err := m.a.Providers(m.ctx)
 		if err != nil {
 			return line(err.Error())
 		}
@@ -62,8 +62,11 @@ func (m *ui) providerAction(p *picker, value string) any {
 			m.pick = p.provider.parent
 			return nil
 		}
-		if err := g.DeleteProvider(m.ctx, m.home, p.provider.item.Name); err != nil {
+		if err := m.a.DeleteProvider(m.ctx, p.provider.item.Name); err != nil {
 			return line(err.Error())
+		}
+		if ps, e := m.a.Providers(m.ctx); e == nil && len(ps) == 0 {
+			return line(welcome)
 		}
 		return m.refreshProviders()
 	}
@@ -122,7 +125,7 @@ func (m *ui) advanceProvider() any {
 	switch f.step {
 	case 0:
 		if value != f.original.Name {
-			ps, err := g.ListProviders(m.ctx, m.home)
+			ps, err := m.a.Providers(m.ctx)
 			if err != nil {
 				return line(err.Error())
 			}
@@ -147,7 +150,7 @@ func (m *ui) advanceProvider() any {
 		if value != "" {
 			f.item.Key = value
 		}
-		if err := g.SaveProvider(m.ctx, m.home, f.item); err != nil {
+		if err := m.a.SaveProvider(m.ctx, f.item); err != nil {
 			f.step = 2
 			f.field.SetValue(f.item.URL)
 			return line(err.Error())
@@ -164,7 +167,7 @@ func (m *ui) advanceProvider() any {
 			}
 		}
 		if f.original.Name != "" && f.original.Name != f.item.Name {
-			if err := g.DeleteProvider(m.ctx, m.home, f.original.Name); err != nil {
+			if err := m.a.DeleteProvider(m.ctx, f.original.Name); err != nil {
 				return line(err.Error())
 			}
 		}

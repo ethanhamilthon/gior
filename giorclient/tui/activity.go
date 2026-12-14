@@ -1,20 +1,17 @@
-package main
+package tui
 
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 )
-
-//go:embed activity.lua
-var activityLua string
 
 type progress struct {
 	current        string
@@ -31,6 +28,7 @@ func (p progress) changes() string {
 
 // Only the plugin VM writes. The terminal reads immutable snapshots on its frame tick.
 type tracker struct {
+	mu           sync.Mutex
 	latest       atomic.Pointer[progress]
 	path, before string
 }
@@ -45,6 +43,8 @@ func (t *tracker) snapshot() progress {
 	return progress{}
 }
 func (t *tracker) info(ctx context.Context, args []any) (any, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if len(args) == 0 {
 		return nil, fmt.Errorf("expected info event")
 	}

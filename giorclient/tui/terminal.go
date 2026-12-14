@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"bufio"
@@ -193,7 +193,8 @@ func (m *ui) run() error {
 			m.size()
 		case e, ok := <-m.events:
 			if !ok {
-				return nil
+				m.events = nil
+				continue
 			}
 			var redraw bool
 			text, redraw = m.eventFrame(e)
