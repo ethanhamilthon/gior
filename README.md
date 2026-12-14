@@ -47,11 +47,12 @@ gior.on('turn.finished', function(event) gior.log(event.text) end)
 
 Each session has two separate Lua 5.4 states: the model's REPL and the plugin host. REPL globals persist between tool calls in a session but not across sessions. The model works through helpers: `read`, `write`, `edit`, `grep`, `ls`, `glob`, `sh`, `view` and `docs`. Helpers resolve paths against the session working directory; native Lua file calls use the process working directory. `Stop` interrupts normal Lua loops and helper shell process groups, not arbitrary blocking native Lua calls. `gior.home`, `gior.session()` and `gior.mentions(fn)` provide the home directory, current session data and extra mentions. Plugin errors go to `gior.log`.
 
+The core always tells the model what Gior is and documents the installation, config, plugin API and plugin status (`docs('gior')`, `docs('config')`, `docs('plugin-api')`, `docs('plugins')`), so the agent can inspect and improve itself without any plugin. These topics live in [`giorlib/self.lua`](giorlib/self.lua).
+
 Official plugins in [`plugins/`](plugins):
 
 | Plugin | What it does |
 | --- | --- |
-| `self` | Tells the model what Gior is and documents the installation, config and plugin API. |
 | `local` | Adds `AGENTS.md` from the working directory to the system prompt. |
 | `skills` | Discovers `~/.agents/skills/*/SKILL.md` and lists skills in the prompt and `@` picker. |
 | `autorename` | Generates a short session title from the first request. |

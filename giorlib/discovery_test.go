@@ -21,26 +21,21 @@ func TestDiscovery(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		self, err := os.ReadFile("../plugins/self/init.lua")
-		if err != nil {
-			t.Fatal(err)
-		}
-		put("plugins/self/init.lua", string(self))
 		put("plugins/quiet/init.lua", "return")
 		put("plugins/broken/init.lua", "error('private error')")
 		put("plugins/zlate/init.lua", `require('gior').docs('late','late topic')`)
 		if custom {
-			put("init.lua", `local g=require('gior');g.docs('memory','lookup');assert(not pcall(g.docs,'memory','replace'));assert(not pcall(g.docs,'read','replace'));assert(not pcall(g.docs,42,'test'));assert(not pcall(g.docs,'foo',' '))`)
+			put("init.lua", `local g=require('gior');g.docs('memory','lookup');assert(not pcall(g.docs,'memory','replace'));assert(not pcall(g.docs,'read','replace'));assert(not pcall(g.docs,'gior','replace'));assert(not pcall(g.docs,42,'test'));assert(not pcall(g.docs,'foo',' '))`)
 		}
 		var h tools
 		if err := h.init(ctx, home, Info{CWD: cwd}, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		defer h.close()
-		if strings.Contains(h.system, "You are Gior") == custom || strings.Contains(h.system, "Source map:") {
+		if !strings.Contains(h.system, "You are Gior") || strings.Contains(h.system, "Source map:") {
 			t.Fatal(h.system)
 		}
-		code := `assert(docs('read'):match('read'));assert(docs('commands')=='No documentation for commands');local prev='';for k in docs():match('Topics: (.*)'):gmatch('[^, ]+') do assert(prev<k);prev=k end;`
+		code := `assert(docs('read'):match('read'));assert(docs('commands')=='No documentation for commands');assert(docs('gior'):find('Source map:'));assert(docs('plugin-api'):find('g.fn'));local prev='';for k in docs():match('Topics: (.*)'):gmatch('[^, ]+') do assert(prev<k);prev=k end;`
 		if custom {
 			code += `assert(docs('memory')=='lookup');assert(docs('late')=='No documentation for late')`
 		} else {

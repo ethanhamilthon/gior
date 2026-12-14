@@ -1,4 +1,4 @@
-local home, plugins, clientNames, source, help = ...
+local home, plugins, clientNames, source, help, core = ...
 local docs, status = {}, {}
 for _,name in ipairs(plugins) do status[name]='skipped' end
 local builtin, reserved = helpers(function() return help end, docs)
@@ -91,6 +91,7 @@ function collect_mentions()
 end
 function invoke(name,...) return funcs[name](...) end
 package.loaded.gior = gior
+assert(load(core, '=self.lua', 't'))(gior)
 local client = {}
 for _, name in ipairs(clientNames) do
   client[name] = function(...) return _host('client', name, ...) end
