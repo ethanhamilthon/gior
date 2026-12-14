@@ -34,7 +34,6 @@ type Client struct {
 	info       g.Info
 	turn       *g.Turn
 	tags       map[string]string
-	trusted    bool
 }
 
 func names(dir string) ([]string, error) {
@@ -79,11 +78,23 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 			return nil, e
 		}
 	}
+	o.CWD, e = filepath.Abs(o.CWD)
+	if e != nil {
+		return nil, e
+	}
 	o.CWD, e = filepath.EvalSymlinks(o.CWD)
 	if e != nil {
 		return nil, e
 	}
 	if e = os.MkdirAll(o.Home, 0700); e != nil {
+		return nil, e
+	}
+	o.Home, e = filepath.Abs(o.Home)
+	if e != nil {
+		return nil, e
+	}
+	o.Home, e = filepath.EvalSymlinks(o.Home)
+	if e != nil {
 		return nil, e
 	}
 	r, e := g.Open(g.Options{Database: filepath.Join(o.Home, "main.db"), Diagnostic: func(e error) { fmt.Fprintln(os.Stderr, e) }})
@@ -149,13 +160,13 @@ func (c *Client) reload(ctx context.Context, initial bool) error {
 				ls = nil
 			}
 		}
-		for _, root := range []string{global, local} {
+		for idx, root := range []string{global, local} {
 			ns := gs
-			if root == local {
+			if idx == 1 {
 				ns = ls
 			}
 			for _, name := range ns {
-				if root == global && slices.Contains(ls, name) {
+				if idx == 0 && slices.Contains(ls, name) {
 					continue
 				}
 				p, e := load(root, name)
@@ -166,9 +177,7 @@ func (c *Client) reload(ctx context.Context, initial bool) error {
 				plugins = append(plugins, name)
 				opts.Packages = append(opts.Packages, p)
 			}
-			if global == local {
-				break
-			}
+
 		}
 	}
 	var e error
