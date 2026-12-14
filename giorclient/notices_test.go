@@ -108,3 +108,28 @@ func TestCommandNotices(t *testing.T) {
 		t.Fatal("quit")
 	}
 }
+func TestProviderModelPicker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"data":[{"id":"shared"}]}`) }))
+	defer srv.Close()
+	m := pickerUI(t, g.Options{})
+	defer m.a.Close()
+	for _, name := range []string{"first", "second"} {
+		if _, err := m.submit("/connect add " + name + " chat " + srv.URL + " SECRET"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd, err := m.submit("/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.update(cmd.(func() any)())
+	if len(m.pick.all) != 2 {
+		t.Fatal(m.pick)
+	}
+	m.pick.query = "first"
+	m.pick.filter()
+	m.update(key{name: "enter"})
+	if i := m.a.Info(); i.Provider != "first" || i.Model != "shared" {
+		t.Fatal(i)
+	}
+}

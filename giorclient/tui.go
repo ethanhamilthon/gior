@@ -8,6 +8,7 @@ import (
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"maps"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -46,9 +47,10 @@ type ui struct {
 }
 type quit struct{}
 type modelList struct {
-	token uint64
-	ids   []string
-	err   error
+	token     uint64
+	ids       []string
+	providers []string
+	err       error
 }
 
 func clean(s string) string {
@@ -181,14 +183,25 @@ func (m *ui) update(msg any) any {
 		if v.token != m.request {
 			return nil
 		}
+		var all []choice
+		providers := map[choice]string{}
+		for i, id := range v.ids {
+			item := choice{id, id}
+			if i < len(v.providers) {
+				name := v.providers[i]
+				item.label = name + " · " + id
+				providers[item] = name
+			}
+			all = append(all, item)
+		}
+		msg := m.choose("models", "/model", all)
+		if len(all) > 0 {
+			m.pick.modelProviders = providers
+		}
 		if v.err != nil {
 			return line(v.err.Error())
 		}
-		var all []choice
-		for _, id := range v.ids {
-			all = append(all, choice{id, id})
-		}
-		return m.choose("models", "/model", all)
+		return msg
 	case key:
 		if m.form != nil {
 			return m.providerKey(v)
@@ -343,19 +356,12 @@ func (m *ui) submit(text string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range ps {
-			if p.Name == m.nextProvider() {
-				m.request++
-				token := m.request
-				return func() any {
-					c, stop := context.WithTimeout(ctx, 20*time.Second)
-					defer stop()
-					ids, err := g.Models(c, p)
-					return modelList{token, ids, err}
-				}, nil
-			}
+		if len(ps) == 0 {
+			return line("Choose a provider with /connect"), nil
 		}
-		return line("Choose a provider with /connect"), nil
+		m.request++
+		token := m.request
+		return func() any { return listModels(ctx, ps, token) }, nil
 	case "/effort":
 		if arg == "" {
 			for _, level := range strings.Fields("none minimal low medium high xhigh") {
@@ -397,4 +403,32 @@ func (m *ui) submit(text string) (any, error) {
 		return nil, nil
 	}
 
+}
+func listModels(ctx context.Context, ps []g.Provider, token uint64) modelList {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	type result struct {
+		ids []string
+		err error
+	}
+	results := make([]result, len(ps))
+	var wg sync.WaitGroup
+	for i, p := range ps {
+		wg.Add(1)
+		go func() { defer wg.Done(); results[i].ids, results[i].err = g.Models(ctx, p) }()
+	}
+	wg.Wait()
+	list := modelList{token: token}
+	for i, res := range results {
+		name := ps[i].Name
+		if res.err != nil {
+			list.err = errors.Join(list.err, fmt.Errorf("%s: %w", name, res.err))
+			continue
+		}
+		for _, id := range res.ids {
+			list.ids = append(list.ids, id)
+			list.providers = append(list.providers, name)
+		}
+	}
+	return list
 }

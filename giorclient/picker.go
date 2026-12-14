@@ -1,6 +1,7 @@
 package main
 
 import (
+	g "github.com/ethanhamilthon/gior/giorlib"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 type choice struct{ label, value string }
 type picker struct {
+	modelProviders        map[choice]string
 	title, command, query string
 	all, matches          []choice
 	index                 int
@@ -82,7 +84,13 @@ func (m *ui) selection(k key) any {
 			m.input.InsertString(" ")
 			return nil
 		}
-		cmd, err := m.submit(p.command + " " + selected)
+		var cmd any
+		var err error
+		if p.command == "/model" {
+			cmd, err = m.change(g.Settings{Provider: p.modelProviders[p.matches[p.index]], Model: selected}, "model changed to", selected)
+		} else {
+			cmd, err = m.submit(p.command + " " + selected)
+		}
 		if err != nil {
 			return line(err.Error())
 		}
