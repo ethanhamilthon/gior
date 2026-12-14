@@ -14,7 +14,7 @@ func TestNativeHelpers(t *testing.T) {
 	var h tools
 	ctx := t.Context()
 	if err := h.init(ctx, t.TempDir(), Info{CWD: dir}, `local g=require('gior')
- local a=g.helpers
+ local a=g.builtin
  assert(a.encode_json(a.decode_json('[null,[],{}]'))=='[null,[],{}]')
  a.append('temp','text'); assert(a.ls()[2]=='temp'); a.remove('temp')
  g.wrap('glob',function(next,p) return next(p) end)`, nil); err != nil {

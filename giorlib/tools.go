@@ -27,6 +27,9 @@ var pluginScript string
 //go:embed repl.lua
 var replScript string
 
+//go:embed self.lua
+var selfScript string
+
 const help = `Work in persistent Lua 5.4 using the single lua tool. Only print(...) and view(path) produce output. Batch independent operations and reuse globals.
 Prefer native helpers over shell commands for inspection and authorized changes. Filter and combine results in Lua. Use sh for Git, builds, tests, external programs or unsupported operations.
 ls(path='.') and glob('**/*.go') return entry and file arrays respectively. read(path,startLine=1,limit) returns text.
@@ -115,7 +118,7 @@ func (t *tools) init(ctx context.Context, home string, i Info, source string, pk
 		names = append(names, n)
 	}
 	doc := help + "\nGlobal variables persist between calls; local variables do not. Helper paths and sh use this working directory: " + i.CWD
-	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, clientNames, source, doc)
+	v, err := t.plugins.Run(ctx, helperScript+"\n"+pluginScript, home, names, clientNames, source, doc, selfScript)
 	if err != nil {
 		return err
 	}

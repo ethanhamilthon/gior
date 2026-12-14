@@ -135,7 +135,7 @@ func TestPluginWriteDuringVMWait(t *testing.T) {
  require('client').hold()
  assert(e.session.title=='New session' and g.session().title=='current')
  g.update{title='hook'} end)
- g.repl_function('rename',function() local old=g.session().title;g.update{title='export'};return old end)`})
+ g.fn('rename',function() local old=g.session().title;g.update{title='export'};return old end)`})
 	if err != nil {
 		t.Fatal(err)
 	}

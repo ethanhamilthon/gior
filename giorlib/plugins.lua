@@ -1,11 +1,11 @@
-local home, plugins, clientNames, source, help = ...
+local home, plugins, clientNames, source, help, core = ...
 local docs, status = {}, {}
 for _,name in ipairs(plugins) do status[name]='skipped' end
 local builtin, reserved = helpers(function() return help end, docs)
 print=function(...) local t={} for i=1,select('#',...) do t[i]=tostring(select(i,...)) end _host('log',table.concat(t,'\t')) end
 local hooks, funcs, sections, mention_sources = {}, {}, {}, {}
 package.path = home .. '/?.lua;' .. home .. '/plugins/?/init.lua;' .. package.path
-local gior = {home=home,plugins=plugins,helpers=builtin}
+local gior = {home=home,plugins=plugins,builtin=builtin}
 local builders = {}
 local function registering() assert(builders,'registration is closed') end
 function gior.snapshot_docs(fn) registering(); table.insert(builders,fn) end
@@ -56,7 +56,7 @@ function gior.on(kind, fn)
   table.insert(hooks[kind], fn)
 end
 function gior.mentions(fn) registering(); table.insert(mention_sources, fn) end
-function gior.repl_function(name, fn) registering(); funcs[name]=fn end
+function gior.fn(name, fn) registering(); funcs[name]=fn end
 function gior.wrap(name, fn)
   registering()
   local previous = funcs[name] or builtin[name]
@@ -91,6 +91,7 @@ function collect_mentions()
 end
 function invoke(name,...) return funcs[name](...) end
 package.loaded.gior = gior
+assert(load(core, '=self.lua', 't'))(gior)
 local client = {}
 for _, name in ipairs(clientNames) do
   client[name] = function(...) return _host('client', name, ...) end

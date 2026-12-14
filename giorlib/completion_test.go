@@ -168,7 +168,7 @@ func TestPluginComplete(t *testing.T) {
  local ok,err=pcall(g.llm,'q',{model='fail'});assert(not ok and not tostring(err):find('SECRET'))
  for _,opts in ipairs({{}, {provider='z'}, {model='x'}, {provider='a',model='y'}, {effort='none'}, {effort='high',system='sys'}}) do assert(g.llm('q',opts)=='private') end
  return {ok='yes'} end)
- g.repl_function('ask',function() return g.llm('q') end)`}
+ g.fn('ask',function() return g.llm('q') end)`}
 	a, ch, err := Start(ctx, o)
 	if err != nil {
 		t.Fatal(err)
