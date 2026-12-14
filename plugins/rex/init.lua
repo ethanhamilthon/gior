@@ -1,6 +1,5 @@
 -- Rex Program Status Protocol (OSC 7501), one record per Gior session.
 local gior = require("gior")
-gior.docs("rex", "Inside Rex, Gior publishes session title and lifecycle through OSC 7501 to the controlling terminal.")
 local block = os.getenv("REX_BLOCK")
 if not block or block == "" then return end
 
@@ -34,15 +33,15 @@ local messages = { idle = "Gior", working = "Thinking", done = "Task completed",
 local states = {}
 
 local function refresh(event)
-  local session = gior.session()
+  local session = gior.session.get()
   if not session then return end
   -- Keep the result visible across title updates until the next turn.
   if event.kind == "turn.finished" then
     states[session.id] = results[event.text]
-  elseif event.kind ~= "update.title" then
+  elseif event.kind ~= "session.updated" then
     states[session.id] = nil
   end
-  local state = states[session.id] or (session.busy and "working" or "idle")
+  local state = states[session.id] or (session.active and "working" or "idle")
   local fields = "app=gior:state=" .. state .. ":msg=" .. base64(messages[state])
   if session.title and session.title ~= "" then
     fields = fields .. ":title=" .. base64(session.title)
@@ -55,7 +54,7 @@ local function release(event)
   send(event.session_id, "state=clear")
 end
 
-for _, kind in ipairs({ "session.started", "update.title", "turn.started", "turn.finished" }) do
+for _, kind in ipairs({ "session.created", "session.updated", "turn.started", "turn.finished" }) do
   gior.on(kind, refresh)
 end
 gior.on("session.closed", release)

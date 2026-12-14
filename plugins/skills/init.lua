@@ -1,14 +1,6 @@
 -- skills: list available skills (~/.agents/skills/*/SKILL.md) in the system prompt and file picker.
 local gior = require("gior")
-gior.docs("skills", "Discovers ~/.agents/skills/*/SKILL.md at startup. Match the description, then read(path) for instructions. Use @ mentions (skill:name) in the TUI or inspect the skill directory directly.")
 local root = (os.getenv("HOME") or "") .. "/.agents/skills"
-
-local function json_string(s)
-  return '"' .. s:gsub('[%c"\\]', function(c)
-    local map = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
-    return map[c] or string.format("\\u%04x", c:byte())
-  end) .. '"'
-end
 
 local function unquote(v)
   v = v:gsub("^%s+", ""):gsub("%s+$", "")
@@ -65,19 +57,12 @@ local function discover()
   return skills
 end
 
-local skills = discover()
-if #skills > 0 then
-  local lines = {}
-  for _, s in ipairs(skills) do
-    lines[#lines + 1] = string.format('{"name": %s, "description": %s, "path": %s}',
-      json_string(s.name), json_string(s.description), json_string(s.path))
+local ok,tui=pcall(require,'tui')
+for _,s in ipairs(discover()) do
+  local file=io.open(s.path,'r')
+  if file then
+    local text=file:read('a');file:close()
+    gior.skill({name=s.name,desc=s.description,body='Source: '..s.path..'\n'..text})
+    if ok then tui.tag('skill:'..s.name,s.path) end
   end
-  gior.system("# Available skills\nWhen a skill matches the user's task, use read(path) to load its SKILL.md instructions.\n"
-    .. table.concat(lines, "\n"))
 end
-
-gior.mentions(function()
-  local files = {}
-  for _, s in ipairs(discover()) do files["skill:" .. s.name] = s.path end
-  return files
-end)

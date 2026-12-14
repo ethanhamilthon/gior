@@ -1,6 +1,5 @@
 -- herdr: report Gior lifecycle events to Herdr's pane reporting CLI (only inside a Herdr pane).
 local gior = require("gior")
-gior.docs("herdr", "Reports lifecycle to the Herdr CLI when running in a Herdr pane.")
 local pane = os.getenv("HERDR_PANE_ID")
 if not pane or pane == "" then return end
 
@@ -49,16 +48,16 @@ local function release()
 end
 
 local function refresh()
-  local session = gior.session()
+  local session = gior.session.get()
   if not session then release(); return end
   local s1, s2, s3, s4, s5, s6 = common()
   send("pane", "report-agent", pane, s1, s2, s3, s4, s5, s6,
-    "--state", session.busy and "working" or "idle", "--message", session.busy and "Thinking" or "Gior",
+    "--state", session.active and "working" or "idle", "--message", session.active and "Thinking" or "Gior",
     "--agent-session-id", session.id)
   report_title(session.title)
 end
 
-for _, kind in ipairs({ "session.started", "session.closed", "session.updated", "turn.started", "turn.finished" }) do
+for _, kind in ipairs({ "session.created", "session.closed", "session.updated", "turn.started", "turn.finished" }) do
   gior.on(kind, refresh)
 end
 gior.on("app.quit", release)
