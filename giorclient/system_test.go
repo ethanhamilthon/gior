@@ -97,3 +97,20 @@ func TestRedrawAfterMultilineSubmit(t *testing.T) {
 		t.Fatalf("missing input repaint: %q", frame)
 	}
 }
+func TestStreamingLua(t *testing.T) {
+	m, err := newUI(t.Context(), g.Options{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.a.Close()
+	m.width, m.height = 80, 24
+	m.event(g.Event{Kind: "turn.started"})
+	m.event(g.Event{Kind: "tool.streaming"})
+	if !strings.Contains(promptText(m), "streaming lua...") {
+		t.Fatal(promptText(m))
+	}
+	m.event(g.Event{Kind: "stream.reset"})
+	if m.streamingLua {
+		t.Fatal("stale tool status")
+	}
+}

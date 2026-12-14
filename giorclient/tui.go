@@ -13,6 +13,7 @@ import (
 )
 
 type ui struct {
+	streamingLua                     bool
 	provisional                      strings.Builder
 	streaming                        bool
 	reportedError                    bool

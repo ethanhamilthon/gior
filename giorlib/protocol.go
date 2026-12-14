@@ -146,13 +146,14 @@ func payload(p string, i Info, system string, history []Record, tools bool) obje
 }
 
 type stream struct {
-	record   Record
-	usage    Usage
-	text     strings.Builder
-	calls    map[int]*Call
-	thinking object
-	done     bool
-	emit     func(string, string)
+	streamingTool bool
+	record        Record
+	usage         Usage
+	text          strings.Builder
+	calls         map[int]*Call
+	thinking      object
+	done          bool
+	emit          func(string, string)
 }
 
 func (s *stream) delta(text string) {
@@ -165,6 +166,7 @@ func (s *stream) call(index int, id, name, args string) error {
 	if name != "" && name != "lua" {
 		return fmt.Errorf("unexpected tool %q", name)
 	}
+	s.startTool()
 	c := s.calls[index]
 	if c == nil {
 		c = &Call{}
@@ -175,6 +177,12 @@ func (s *stream) call(index int, id, name, args string) error {
 	}
 	c.Arguments += args
 	return nil
+}
+func (s *stream) startTool() {
+	if !s.streamingTool {
+		s.streamingTool = true
+		s.emit("tool.streaming", "lua")
+	}
 }
 func (s *stream) consume(v object) error {
 	if v["error"] != nil {
@@ -220,6 +228,12 @@ func (s *stream) consume(v object) error {
 		s.delta(str(v["delta"]))
 	case "response.reasoning_summary_text.delta":
 		s.emit("reasoning.delta", str(v["delta"]))
+	case "response.output_item.added":
+		if obj(v["item"])["type"] == "function_call" {
+			s.startTool()
+		}
+	case "response.function_call_arguments.delta":
+		s.startTool()
 	case "response.output_item.done":
 		c := obj(v["item"])
 		if c["type"] == "function_call" {

@@ -35,6 +35,12 @@ func (m *ui) event(e g.Event) string {
 		}
 	}
 	switch e.Kind {
+	case "tool.streaming":
+		m.streamingLua = true
+	case "step.started", "stream.reset", "tool.started", "step.finished", "turn.finished", "error":
+		m.streamingLua = false
+	}
+	switch e.Kind {
 	case "stream.reset":
 		m.markdown = markdownBuffer{}
 		m.provisional.Reset()
@@ -295,6 +301,8 @@ func (m *ui) layout() ([]string, int) {
 		switch preview := flat(string(m.reasoning)); {
 		case m.steering != "":
 			p.current = "steering..."
+		case m.streamingLua:
+			p.current = "streaming lua..."
 		case preview != "":
 			prefix += "reasoning: "
 			p.current = "\x1b[3m" + previewTail(preview, w-ansi.StringWidth(prefix))
