@@ -76,6 +76,21 @@ func payload(p string, i Info, system string, history []Record, tools bool) obje
 			r.Reasoning = nil
 			r.ReasoningText = ""
 		}
+		if r.Role == "user" && len(r.Images) > 0 {
+			blocks := []any{}
+			if r.Text != "" {
+				kind := "text"
+				if p == "responses" {
+					kind = "input_text"
+				}
+				blocks = append(blocks, object{"type": kind, "text": r.Text})
+			}
+			for _, img := range r.Images {
+				blocks = append(blocks, imageBlock(p, img))
+			}
+			msgs = append(msgs, object{"role": "user", "content": blocks})
+			continue
+		}
 		switch p {
 		case "chat":
 			m := object{"role": r.Role, "content": r.Text}

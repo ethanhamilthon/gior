@@ -1,4 +1,4 @@
-// Package giorlib runs one agent per Start. Clients must drain events until Close.
+// Package giorlib runs concurrent session turns on a shared runtime.
 package giorlib
 
 import (
@@ -8,25 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
-// LuaFunction runs synchronously in the plugin VM. An error raises a Lua error.
-type LuaFunction func(context.Context, []any) (any, error)
-
-// LuaPackage maps Lua function names to client callbacks.
-type LuaPackage map[string]LuaFunction
-
-type Options struct {
-	ExcludeBuiltins                        []string
-	NoPlugins                              bool
-	Home, ID, CWD, Provider, Model, Effort string
-	Lua                                    string     `json:"-"` // Optional Lua source run before user plugins on every Start.
-	Package                                LuaPackage `json:"-"` // Functions for require("client"); nil means an empty module.
-}
 type Settings struct{ Provider, Model, Effort, Title string }
 type Event struct {
 	Old, New  string `json:",omitempty"`
@@ -43,354 +32,401 @@ var ErrBusy = errors.New("agent busy")
 
 func newID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
-// The worker exclusively owns history and the provider stream. The mutex
-// protects the inbox and the transition between steering and starting a new turn.
-type Agent struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	done           chan struct{}
-	events         chan Event
-	wake           chan struct{}
-	db             *sql.DB
-	tools          tools
-	history        []Record
-	mu             sync.Mutex
-	info           Info
-	pending        []string
-	busy, stopping bool
-	turn           string
-	stop           context.CancelFunc
-	turnCtx        context.Context
-	commands       chan command
-	writes         chan command
-	closed         bool
+type Options struct {
+	Database   string
+	Modules    map[string]Module
+	Packages   []Package
+	Diagnostic func(error)
 }
-type command struct {
-	fn   func() error
-	done chan error
+type ReloadOptions struct {
+	Modules  map[string]Module
+	Packages []Package
+}
+type TurnOptions struct {
+	SessionID, CWD, Provider, Model, Effort string
+	Input                                   Input
+}
+type Runtime struct {
+	db              *sql.DB
+	mu              sync.Mutex
+	closed, loading bool
+	active          map[string]*Turn
+	states          map[string]*repl
+	registry        *registry
+	diagnostic      func(error)
+}
+type Turn struct {
+	rt       *Runtime
+	ctx      context.Context
+	stop     context.CancelFunc
+	events   chan Event
+	id, turn string
+	info     Info
+	history  []Record
+	state    *repl
+	mu       sync.Mutex
+	pending  []Record
+	finished bool
 }
 
-// Start creates a new session or resumes Options.ID. Cancel ctx or call Close to release it.
-func Start(ctx context.Context, o Options) (*Agent, <-chan Event, error) {
-	if o.Home == "" {
-		return nil, nil, errors.New("home required")
+func Open(o Options) (*Runtime, error) {
+	db, e := open(o.Database)
+	if e != nil {
+		return nil, e
 	}
-	home, err := filepath.Abs(o.Home)
-	if err != nil {
-		return nil, nil, err
-	}
-	db, err := open(home)
-	if err != nil {
-		return nil, nil, err
-	}
-	a := &Agent{db: db, events: make(chan Event, 128), done: make(chan struct{}), wake: make(chan struct{}, 1), commands: make(chan command)}
-	a.ctx, a.cancel = context.WithCancel(ctx)
-	fail := func(err error) (*Agent, <-chan Event, error) {
-		a.cancel()
-		if a.tools.plugins != nil {
-			a.tools.close()
-		}
+	r := &Runtime{db: db, active: map[string]*Turn{}, states: map[string]*repl{}, diagnostic: o.Diagnostic}
+	r.registry, e = r.build(context.Background(), ReloadOptions{o.Modules, o.Packages}, false)
+	if e != nil {
 		db.Close()
-		return nil, nil, err
+		return nil, e
 	}
-	if o.ID != "" {
-		s, err := load(ctx, db, o.ID)
-		if err != nil {
-			return fail(err)
-		}
-		a.info = s.Info
-		a.history = s.Records
-	} else {
-		cwd, err := filepath.Abs(o.CWD)
-		if err != nil {
-			return fail(err)
-		}
-		a.info = Info{ID: newID(), CWD: cwd, Title: "New session", Provider: o.Provider, Model: o.Model, Effort: o.Effort}
-	}
-	a.tools.exclude = o.ExcludeBuiltins
-	a.tools.noPlugins = o.NoPlugins
-	if err = a.tools.init(ctx, home, a.info, o.Lua, o.Package); err != nil {
-		return fail(err)
-	}
-	if o.ID == "" {
-		if err = a.commit(a.info); err != nil {
-			return fail(err)
-		}
-	}
-	a.tools.resumed = o.ID != ""
-	a.writes = make(chan command)
-	a.tools.update = a.pluginUpdate
-	a.tools.session = a.session
-	a.tools.start(a.info)
-	go a.run()
-	return a, a.events, nil
+	return r, nil
 }
-func (a *Agent) Info() Info { a.mu.Lock(); defer a.mu.Unlock(); return a.info }
-func (a *Agent) commit(i Info, records ...Record) error {
-	tx, err := a.db.Begin()
-	if err != nil {
-		return err
+func (r *Runtime) Reload(ctx context.Context, o ReloadOptions) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return ErrClosed
+	}
+	if len(r.active) > 0 || r.loading {
+		r.mu.Unlock()
+		return ErrBusy
+	}
+	r.loading = true
+	r.mu.Unlock()
+	next, e := r.build(ctx, o, true)
+	r.mu.Lock()
+	old := r.registry
+	if e == nil {
+		r.registry = next
+	}
+	r.loading = false
+	r.mu.Unlock()
+	if e == nil {
+		old.close()
+	}
+	return e
+}
+func (r *Runtime) Close() error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	if r.loading {
+		r.mu.Unlock()
+		return ErrBusy
+	}
+	r.closed = true
+	var turns []*Turn
+	for _, t := range r.active {
+		turns = append(turns, t)
+		t.Stop()
+	}
+	r.mu.Unlock()
+	for _, t := range turns {
+		for range t.events {
+		}
+	}
+	r.registry.close()
+	for _, s := range r.states {
+		s.vm.Close()
+	}
+	return r.db.Close()
+}
+func (t *Turn) Event() <-chan Event { return t.events }
+func (t *Turn) SessionID() string   { return t.id }
+func (t *Turn) Stop()               { t.stop() }
+func (t *Turn) Steer(in Input) error {
+	rec, e := in.record()
+	if e != nil {
+		return e
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.finished || t.ctx.Err() != nil {
+		return ErrClosed
+	}
+	t.pending = append(t.pending, rec)
+	return nil
+}
+func apply(i *Info, s Settings) {
+	if s.Title != "" {
+		i.Title = s.Title
+	}
+	if s.Provider != "" && s.Provider != i.Provider {
+		i.Provider = s.Provider
+		i.Model = ""
+		i.Effort = ""
+	}
+	if s.Model != "" {
+		i.Model = s.Model
+	}
+	if s.Effort != "" {
+		i.Effort = s.Effort
+	}
+}
+func (r *Runtime) Update(ctx context.Context, id string, s Settings) error {
+	return r.update(ctx, id, s, "")
+}
+func (r *Runtime) update(ctx context.Context, id string, s Settings, expected string) error {
+	tx, e := r.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
 	}
 	defer tx.Rollback()
-	raw, err := json.Marshal(i)
-	if err != nil {
-		return err
+	i, e := lookup(tx, id)
+	if e != nil {
+		return e
 	}
-	if _, err = tx.Exec("INSERT OR REPLACE INTO sessions VALUES(?,?,?)", i.ID, time.Now().UnixNano(), string(raw)); err != nil {
-		return err
-	}
-	for _, r := range records {
-		raw, err = json.Marshal(r)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec("INSERT INTO history(session,data) VALUES(?,?)", i.ID, string(raw)); err != nil {
-			return err
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.info = i
-	a.mu.Unlock()
-	a.history = append(a.history, records...)
-	return nil
-}
-
-// Prompt queues text. input.accepted signals persistence; input.rejected signals a discarded steer.
-func (a *Agent) Prompt(ctx context.Context, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return errors.New("empty prompt")
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if a.ctx.Err() != nil {
-		return ErrClosed
-	}
-	if a.stopping {
-		return ErrBusy
-	}
-	if a.info.Provider == "" || a.info.Model == "" {
-		return errors.New("select provider and model first")
-	}
-	a.pending = append(a.pending, text)
-	if !a.busy {
-		a.busy = true
-		a.turnCtx, a.stop = context.WithCancel(a.ctx)
-		a.wake <- struct{}{}
-	}
-	return nil
-}
-
-// Stop requests cancellation of this turn without closing the session.
-func (a *Agent) Stop() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.busy {
-		a.stopping = true
-		a.stop()
-	}
-}
-func (a *Agent) Close() { a.cancel(); <-a.done }
-func (a *Agent) idle(ctx context.Context, fn func() error) error {
-	a.mu.Lock()
-	busy := a.busy
-	a.mu.Unlock()
-	if busy {
-		return ErrBusy
-	}
-	return a.command(ctx, fn)
-}
-func (a *Agent) command(ctx context.Context, fn func() error) error {
-	return a.submit(ctx, a.commands, command{fn, make(chan error, 1)})
-}
-func (a *Agent) submit(ctx context.Context, queue chan command, cmd command) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-a.ctx.Done():
-		return ErrClosed
-	case queue <- cmd:
-	}
-	return <-cmd.done
-}
-func (a *Agent) Mentions(ctx context.Context) (map[string]string, error) {
-	out := map[string]string{}
-	err := a.idle(ctx, func() error {
-		// A mention source can block on a direct provider request. Honor both
-		// the caller's cancellation and shutdown of the plugin host.
-		callCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		stop := context.AfterFunc(a.ctx, cancel)
-		defer stop()
-		v, err := awaitLua(a, func() (any, error) { return a.tools.call(callCtx, "return collect_mentions()") })
-		if callCtx.Err() != nil {
-			return callCtx.Err()
-		}
-		if err != nil {
-			return err
-		}
-		m, _ := v.(map[string]any)
-		for k, x := range m {
-			if s, ok := x.(string); ok {
-				out[k] = s
-			}
-		}
+	if expected != "" && expected != i.Title {
 		return nil
-	})
-	return out, err
+	}
+	before := i
+	apply(&i, s)
+	if before == i {
+		return nil
+	}
+	if e = save(tx, i); e != nil {
+		return e
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	r.mu.Lock()
+	reg := r.registry
+	r.mu.Unlock()
+	if reg != nil {
+		reg.notify(nil, i, Event{Kind: "session.updated", SessionID: id})
+	}
+	return nil
 }
-func (a *Agent) emit(kind, text string) {
-	i := a.Info()
-	evt := Event{Kind: kind, SessionID: i.ID, TurnID: a.turn, Text: text}
+func lookup(tx *sql.Tx, id string) (i Info, e error) {
+	var raw []byte
+	e = tx.QueryRow("SELECT data FROM sessions WHERE id=?", id).Scan(&raw)
+	if e == nil {
+		e = json.Unmarshal(raw, &i)
+	}
+	return
+}
+func save(tx *sql.Tx, i Info) error {
+	i.UpdatedAt = time.Now().UnixNano()
+	i.Active = false
+	_, e := tx.Exec("INSERT OR REPLACE INTO sessions VALUES(?,?,?)", i.ID, i.UpdatedAt, encoded(i))
+	return e
+}
+func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
+	rec, e := o.Input.record()
+	if e != nil {
+		return nil, e
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, ErrClosed
+	}
+	if r.loading {
+		return nil, ErrBusy
+	}
+	id := o.SessionID
+	fresh := id == ""
+	if fresh {
+		id = newID()
+	}
+	if r.active[id] != nil {
+		return nil, ErrBusy
+	}
+	tx, e := r.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	var pid int
+	e = tx.QueryRow("SELECT pid FROM locks WHERE session=?", id).Scan(&pid)
+	if e == nil {
+		if syscall.Kill(pid, 0) != syscall.ESRCH {
+			return nil, ErrBusy
+		}
+	} else if e != sql.ErrNoRows {
+		return nil, e
+	}
+	i := Info{ID: id, CWD: o.CWD, Title: "New session", CreatedAt: time.Now().UnixNano()}
+	if !fresh {
+		i, e = lookup(tx, id)
+		if e != nil {
+			return nil, e
+		}
+		if o.CWD != "" && o.CWD != i.CWD {
+			return nil, errors.New("different session cwd")
+		}
+	}
+	apply(&i, Settings{Provider: o.Provider, Model: o.Model, Effort: o.Effort})
+	if i.Provider == "" || i.Model == "" {
+		return nil, errors.New("select provider and model first")
+	}
+	if i.Effort == "minimal" {
+		return nil, errors.New("unsupported effort")
+	}
+	hist, e := query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
+	if e != nil {
+		return nil, e
+	}
+	t := &Turn{rt: r, events: make(chan Event, 128), turn: newID(), id: id, info: i, history: hist}
+	if _, e = tx.Exec("INSERT OR REPLACE INTO locks VALUES(?,?,?)", id, os.Getpid(), t.turn); e != nil {
+		return nil, e
+	}
+	if e = save(tx, i); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	state := r.states[id]
+	if state == nil || state.count != len(hist) {
+		if state != nil {
+			state.vm.Close()
+		}
+		state = newRepl()
+		r.states[id] = state
+		if len(hist) > 0 {
+			t.pending = append(t.pending, Record{Role: "user", Text: "[REPL state has been reset. Previous variables and functions are unavailable. Conversation history is preserved.]"})
+		}
+	}
+	t.state = state
+	t.pending = append(t.pending, rec)
+	t.ctx, t.stop = context.WithCancel(ctx)
+	r.active[id] = t
+	if fresh {
+		r.registry.notify(t, i, Event{Kind: "session.created", SessionID: id, TurnID: t.turn})
+	}
+	go t.run()
+	return t, nil
+}
+func (t *Turn) commit(i Info, records ...Record) error {
+	tx, e := t.rt.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	current, e := lookup(tx, t.id)
+	if e != nil {
+		return e
+	}
+	current.Usage = i.Usage
+	if current.Title == "New session" {
+		current.Title = i.Title
+	}
+	if e = save(tx, current); e != nil {
+		return e
+	}
+	for _, rec := range records {
+		if _, e = tx.Exec("INSERT INTO history(session,data) VALUES(?,?)", t.id, encoded(rec)); e != nil {
+			return e
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	t.info = i
+	t.history = append(t.history, records...)
+	return nil
+}
+func (t *Turn) emit(kind, text string) {
+	ev := Event{Kind: kind, Text: text, SessionID: t.id, TurnID: t.turn}
 	if kind == "turn.finished" {
-		evt.Usage = &i.Usage
+		u := t.info.Usage
+		ev.Usage = &u
 	}
-	a.deliver(evt)
-}
-func (a *Agent) deliver(evt Event) {
-	i := a.Info()
-	kind := evt.Kind
-	if kind != "text.delta" && kind != "reasoning.delta" && kind != "input.rejected" {
-		hook := evt
-		if kind == "input.accepted" {
-			hook.Kind = "prompt"
-		}
-		a.mu.Lock()
-		running := a.busy && !a.stopping
-		a.mu.Unlock()
-		a.tools.enqueue(i, running, hook)
-	}
-	// Prefer delivery even if shutdown races with a queued event.
 	select {
-	case a.events <- evt:
-		return
+	case t.events <- ev:
 	default:
-	}
-	if kind == "text.delta" || kind == "reasoning.delta" {
 		select {
-		case a.events <- evt:
-		case <-a.turnCtx.Done():
+		case t.events <- ev:
+		case <-t.ctx.Done():
 		}
+	}
+	switch kind {
+	case "input.accepted":
+		ev.Kind = "prompt"
+	case "turn.started", "turn.finished", "error", "step.started", "step.finished", "tool.started", "tool.finished":
+	default:
 		return
 	}
-	select {
-	case a.events <- evt:
-	case <-a.ctx.Done():
-	}
+	t.rt.registry.notify(t, t.info, ev)
 }
-func (a *Agent) run() {
-	defer close(a.done)
-	defer close(a.events)
-	defer a.db.Close()
-	defer a.tools.shutdown()
-	a.emit("app.started", "")
-	a.emit("session.started", "")
-	for {
-		select {
-		case <-a.ctx.Done():
-			a.mu.Lock()
-			a.closed = true
-			a.mu.Unlock()
-			for _, k := range []string{"session.closed", "app.quit"} {
-				ev := Event{Kind: k, SessionID: a.info.ID}
-				a.tools.enqueue(a.info, false, ev)
-				select {
-				case a.events <- ev:
-				default:
+func (t *Turn) run() {
+	defer close(t.events)
+	defer t.stop()
+	t.emit("turn.started", "")
+	err := t.state.prepare(t)
+	for err == nil {
+		t.mu.Lock()
+		batch := t.pending
+		t.pending = nil
+		t.mu.Unlock()
+		for idx, rec := range batch {
+			i := t.info
+			if len(t.history) == 0 && i.Title == "New session" {
+				s := []rune(strings.TrimSpace(rec.Text))
+				i.Title = string(s[:min(len(s), 72)])
+			}
+			if err = t.commit(i, rec); err != nil {
+				for _, x := range batch[idx:] {
+					t.emit("input.rejected", x.Text)
 				}
+				break
 			}
-			return
-		case cmd := <-a.commands:
-			a.handle(cmd)
-		case cmd := <-a.writes:
-			a.handle(cmd)
-		case <-a.wake:
-			a.runTurn()
+			t.emit("input.accepted", rec.Text)
 		}
-	}
-}
-func (a *Agent) runTurn() {
-	a.turn = newID()
-	ctx := a.turnCtx
-	a.emit("turn.started", "")
-	var err error
-	for {
-		a.mu.Lock()
-		pending := a.pending
-		a.pending = nil
-		a.mu.Unlock()
-		var unaccepted []string
-		for index, text := range pending {
-			if ctx.Err() != nil {
-				err = ctx.Err()
-				unaccepted = pending[index:]
-				break
-			}
-			i := a.Info()
-			before := i
-			if len(a.history) == 0 && i.Title == "New session" {
-				r := []rune(strings.TrimSpace(text))
-				i.Title = string(r[:min(len(r), 72)])
-			}
-			err = a.commit(i, Record{Role: "user", Text: text})
-			if err != nil {
-				unaccepted = pending[index:]
-				break
-			}
-			a.changes(before, i, true)
-			a.emit("input.accepted", text)
+		if err != nil {
+			break
 		}
 		var more bool
-		if err == nil {
-			more, err = a.step(ctx)
+		more, err = t.step(t.ctx)
+		t.mu.Lock()
+		done := !more && len(t.pending) == 0 || err != nil
+		t.finished = done
+		t.mu.Unlock()
+		if done {
+			break
 		}
-		a.mu.Lock()
-		if err == nil && !a.stopping && (more || len(a.pending) > 0) {
-			a.mu.Unlock()
-			continue
-		}
-		if a.stopping || ctx.Err() != nil {
-			err = context.Canceled
-		}
-		rejected := append(unaccepted, a.pending...)
-		a.pending = nil
-		a.stop()
-		a.busy = false
-		a.stopping = false
-		a.mu.Unlock()
-		for _, text := range rejected {
-			a.emit("input.rejected", text)
-		}
-		status := "completed"
-		if errors.Is(err, context.Canceled) {
-			status = "stopped"
-		} else if err != nil {
-			status = "failed"
-			a.emit("error", err.Error())
-		}
-		a.emit("turn.finished", status)
-		a.turn = ""
-		return
 	}
+	t.mu.Lock()
+	t.finished = true
+	rest := t.pending
+	t.mu.Unlock()
+	for _, rec := range rest {
+		t.emit("input.rejected", rec.Text)
+	}
+	t.state.count = len(t.history)
+	if _, e := t.rt.db.Exec("DELETE FROM locks WHERE session=? AND owner=?", t.id, t.turn); e != nil {
+		err = fmt.Errorf("unlock: %w", e)
+	}
+	status := "completed"
+	if t.ctx.Err() != nil {
+		status = "stopped"
+	} else if err != nil {
+		status = "failed"
+		t.emit("error", err.Error())
+	}
+	t.emit("turn.finished", status)
+	t.rt.mu.Lock()
+	delete(t.rt.active, t.id)
+	t.rt.mu.Unlock()
 }
-func (a *Agent) step(ctx context.Context) (bool, error) {
-	i := a.Info()
-	p, err := lookupProvider(ctx, a.db, i.Provider)
+func (a *Turn) step(ctx context.Context) (bool, error) {
+	i := a.info
+	p, err := lookupProvider(ctx, a.rt.db, i.Provider)
 	if err != nil {
 		return false, err
 	}
 
 	a.emit("step.started", "")
-	r, u, err := a.stream(ctx, p, i)
+	r, u, err := generate(ctx, p, i, a.state.system, a.history, a.emit)
 	if err != nil {
 		return false, err
 	}
-	i = a.Info()
+	i = a.info
 	i.Usage.Input += u.Input
 	i.Usage.Output += u.Output
 	i.Usage.Cached += u.Cached
@@ -400,15 +436,12 @@ func (a *Agent) step(ctx context.Context) (bool, error) {
 	batch := []Record{r}
 	for _, c := range r.Calls {
 		a.emit("tool.started", c.Arguments)
-		result, problem := awaitLua(a, func() (Record, error) { return a.tools.execute(ctx, c), nil })
-		if problem != nil {
-			return false, ctx.Err()
-		}
+		result := a.state.execute(a, c)
 		batch = append(batch, result)
 		a.emit("tool.finished", result.Text)
 	}
 	// A tool call and all its results must survive a crash together.
-	i.Title = a.Info().Title
+	i.Title = a.info.Title
 	if err = a.commit(i, batch...); err != nil {
 		return false, err
 	}
