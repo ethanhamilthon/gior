@@ -124,14 +124,16 @@ func load(ctx context.Context, db *sql.DB, id string) (s Snapshot, err error) {
 		return
 	}
 	defer tx.Rollback()
+	var active bool
 	var data []byte
-	err = tx.QueryRowContext(ctx, "SELECT data FROM sessions WHERE id=?", id).Scan(&data)
+	err = tx.QueryRowContext(ctx, "SELECT data, EXISTS(SELECT 1 FROM locks WHERE session=id) FROM sessions WHERE id=?", id).Scan(&data, &active)
 	if err != nil {
 		return
 	}
 	if err = json.Unmarshal(data, &s.Info); err != nil {
 		return
 	}
+	s.Info.Active = active
 	s.Records, err = query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
 	return
 }

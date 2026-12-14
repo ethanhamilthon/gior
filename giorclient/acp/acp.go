@@ -4,7 +4,7 @@ package acp
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
+
 	"encoding/json"
 	"errors"
 	"github.com/ethanhamilthon/gior/giorclient/client"
@@ -81,7 +81,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					e = reply(nil, err)
 					break
 				}
-				sid = rand.Text()
+				sid = c.Draft()
 				sessions[sid] = c.Info()
 				e = reply(object{"sessionId": sid}, nil)
 			} else {
@@ -126,6 +126,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			input.Text = text.String()
 			opts := g.TurnOptions{SessionID: i.ID, CWD: i.CWD, Input: input}
 			if i.ID == "" {
+				opts.DraftID = sid
 				opts.Model = i.Model
 				opts.Provider = i.Provider
 				opts.Effort = i.Effort

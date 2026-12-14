@@ -44,6 +44,7 @@ type ReloadOptions struct {
 }
 type TurnOptions struct {
 	SessionID, CWD, Provider, Model, Effort string
+	DraftID                                 string // Optional previously reserved session ID.
 	Input                                   Input
 }
 type Runtime struct {
@@ -52,6 +53,7 @@ type Runtime struct {
 	closed, loading bool
 	active          map[string]*Turn
 	states          map[string]*repl
+	drafts          map[string]bool
 	registry        *registry
 	diagnostic      func(error)
 }
@@ -154,6 +156,13 @@ func (t *Turn) Steer(in Input) error {
 	t.pending = append(t.pending, rec)
 	return nil
 }
+func validEffort(e string) bool {
+	switch e {
+	case "", "none", "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
+}
 func apply(i *Info, s Settings) {
 	if s.Title != "" {
 		i.Title = s.Title
@@ -174,6 +183,9 @@ func (r *Runtime) Update(ctx context.Context, id string, s Settings) error {
 	return r.update(ctx, id, s, "")
 }
 func (r *Runtime) update(ctx context.Context, id string, s Settings, expected string) error {
+	if !validEffort(s.Effort) {
+		return errors.New("invalid effort")
+	}
 	tx, e := r.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -219,6 +231,18 @@ func save(tx *sql.Tx, i Info) error {
 	_, e := tx.Exec("INSERT OR REPLACE INTO sessions VALUES(?,?,?)", i.ID, i.UpdatedAt, encoded(i))
 	return e
 }
+
+// Draft reserves a session ID for clients that must expose it before the first prompt.
+func (r *Runtime) Draft() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drafts == nil {
+		r.drafts = map[string]bool{}
+	}
+	id := newID()
+	r.drafts[id] = true
+	return id
+}
 func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	rec, e := o.Input.record()
 	if e != nil {
@@ -234,7 +258,12 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	}
 	id := o.SessionID
 	fresh := id == ""
-	if fresh {
+	if o.DraftID != "" {
+		if !fresh || !r.drafts[o.DraftID] {
+			return nil, errors.New("invalid draft ID")
+		}
+		id = o.DraftID
+	} else if fresh {
 		id = newID()
 	}
 	if r.active[id] != nil {
@@ -268,7 +297,7 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	if i.Provider == "" || i.Model == "" {
 		return nil, errors.New("select provider and model first")
 	}
-	if i.Effort == "minimal" {
+	if !validEffort(i.Effort) {
 		return nil, errors.New("unsupported effort")
 	}
 	hist, e := query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
@@ -285,6 +314,7 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
+	delete(r.drafts, id)
 	state := r.states[id]
 	if state == nil || state.count != len(hist) {
 		if state != nil {
@@ -331,16 +361,13 @@ func (t *Turn) commit(i Info, records ...Record) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	i.Title = current.Title
 	t.info = i
 	t.history = append(t.history, records...)
 	return nil
 }
 func (t *Turn) emit(kind, text string) {
 	ev := Event{Kind: kind, Text: text, SessionID: t.id, TurnID: t.turn}
-	if kind == "turn.finished" {
-		u := t.info.Usage
-		ev.Usage = &u
-	}
 	select {
 	case t.events <- ev:
 	default:
@@ -352,7 +379,7 @@ func (t *Turn) emit(kind, text string) {
 	switch kind {
 	case "input.accepted":
 		ev.Kind = "prompt"
-	case "turn.started", "turn.finished", "error", "step.started", "step.finished", "tool.started", "tool.finished":
+	case "turn.started", "error", "step.started", "step.finished", "tool.started", "tool.finished":
 	default:
 		return
 	}
@@ -403,6 +430,8 @@ func (t *Turn) run() {
 		t.emit("input.rejected", rec.Text)
 	}
 	t.state.count = len(t.history)
+	t.state.call = CallContext{}
+	t.state.reg = nil
 	if _, e := t.rt.db.Exec("DELETE FROM locks WHERE session=? AND owner=?", t.id, t.turn); e != nil {
 		err = fmt.Errorf("unlock: %w", e)
 	}
@@ -413,10 +442,27 @@ func (t *Turn) run() {
 		status = "failed"
 		t.emit("error", err.Error())
 	}
-	t.emit("turn.finished", status)
+	u := t.info.Usage
+	ev := Event{Kind: "turn.finished", SessionID: t.id, TurnID: t.turn, Text: status, Usage: &u}
+	if status != "completed" {
+		other := ev
+		other.Kind = "turn." + map[string]string{"stopped": "cancelled", "failed": "error"}[status]
+		t.rt.registry.notify(t, t.info, other)
+	}
+	t.rt.registry.notify(t, t.info, ev)
 	t.rt.mu.Lock()
 	delete(t.rt.active, t.id)
 	t.rt.mu.Unlock()
+	// A reader may start the next turn immediately after receiving this event.
+	select {
+	case t.events <- ev:
+	default:
+		select {
+		case t.events <- ev:
+		case <-t.ctx.Done():
+		}
+	}
+
 }
 func (a *Turn) step(ctx context.Context) (bool, error) {
 	i := a.info

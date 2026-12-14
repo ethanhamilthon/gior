@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as home:
         os.write(master,b'\x1b[D');expect(b'\x1b[1D')
         os.write(master,b'\x1b[C');expect(b'\x1b[1C')
         os.write(master,b'\x7f');expect(b'\x1b[0m\x1b[1D')
-        os.write(master,b'/resume\r');expect(b'New session')
+        os.write(master,b'/resume\r');expect(b'No sessions')
         os.write(master,b'\x1b');time.sleep(.25)
         size(16,45);proc.send_signal(signal.SIGWINCH);time.sleep(.15)
         os.write(master,b'/quit\r')
