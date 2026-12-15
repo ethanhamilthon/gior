@@ -238,6 +238,10 @@ func (m *ui) update(msg any) any {
 		}
 		return msg
 	case key:
+		if v.name == "esc" && m.busy {
+			m.stop()
+			return nil
+		}
 		if m.form != nil {
 			return m.providerKey(v)
 		}
@@ -289,14 +293,16 @@ func (m *ui) update(msg any) any {
 			if m.input.raw() == "" {
 				return quit{}
 			}
-		case "esc", "ctrl+c":
-			if v.name == "ctrl+c" && m.input.raw() != "" {
+		case "esc":
+			return nil
+		case "ctrl+c":
+			if m.input.raw() != "" {
 				m.input.Reset()
 				return nil
 			}
 			if m.busy {
-				m.a.Stop()
-			} else if v.name == "ctrl+c" {
+				m.stop()
+			} else {
 				return quit{}
 			}
 			return nil
@@ -341,6 +347,13 @@ func (m *ui) update(msg any) any {
 	}
 	return nil
 }
+
+func (m *ui) stop() {
+	if m.busy {
+		m.a.Stop()
+	}
+}
+
 func (m *ui) submit(text string) (any, error) {
 	ctx, home, i := m.ctx, m.home, m.a.Info()
 	cmd, arg, _ := strings.Cut(text, " ")
@@ -354,6 +367,9 @@ func (m *ui) submit(text string) (any, error) {
 		}
 	}
 	switch cmd {
+	case "/stop":
+		m.stop()
+		return nil, nil
 	case "/reload":
 		if err := m.a.Reload(ctx); err != nil {
 			return nil, err

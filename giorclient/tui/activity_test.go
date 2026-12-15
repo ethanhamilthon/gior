@@ -8,6 +8,7 @@ import (
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -233,5 +234,97 @@ func TestReasoningResize(t *testing.T) {
 		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "reasoning: …") || !strings.HasSuffix(s, "end"))) {
 			t.Fatalf("%d: %q", m.width, s)
 		}
+	}
+}
+func TestStopTurn(t *testing.T) {
+	var shell atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if shell.Load() {
+			args, _ := json.Marshal(map[string]string{"code": `sh("touch started; sleep 30")`})
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"lua","arguments":%q}}]}}]}`+"\n\ndata: [DONE]\n\n", args)
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	m, err := newUI(t.Context(), client.Options{Home: dir, CWD: dir, Provider: "demo", Model: "model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.a.Close()
+	if err := m.a.SaveProvider(t.Context(), g.Provider{Name: "demo", Protocol: "chat", URL: srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	m.width, m.height = 80, 24
+	send := func(text string) { m.input.SetValue(text); m.update(key{name: "enter"}) }
+	wait := func(kind string) g.Event {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case e, ok := <-m.events:
+				if !ok || e.Kind == "error" {
+					t.Fatalf("waiting for %s: %+v", kind, e)
+				}
+				m.event(e)
+				if e.Kind == kind {
+					return e
+				}
+			case <-deadline:
+				t.Fatal("timeout waiting for", kind)
+			}
+		}
+	}
+	for _, action := range []string{"esc", "completion", "picker", "/stop", "/st"} {
+		send("start")
+		wait("text.delta")
+		switch action {
+		case "/stop", "/st":
+			send(action)
+		default:
+			if action == "completion" {
+				m.input.SetValue("/mo")
+			}
+			if action == "picker" {
+				send("/effort")
+			}
+			m.update(key{name: "esc"})
+		}
+		if e := wait("turn.finished"); e.Text != "stopped" || m.busy {
+			t.Fatalf("%s: %+v", action, e)
+		}
+		if m.pick != nil {
+			m.update(key{name: "esc"})
+		}
+	}
+	shell.Store(true)
+	for _, action := range []string{"esc", "/stop"} {
+		send("start")
+		wait("tool.started")
+		deadline := time.Now().Add(3 * time.Second)
+		for os.Remove(dir+"/started") != nil {
+			if time.Now().After(deadline) {
+				t.Fatal("shell did not start")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if action == "esc" {
+			m.update(key{name: "esc"})
+		} else {
+			send(action)
+		}
+		if e := wait("turn.finished"); e.Text != "stopped" || m.busy {
+			t.Fatalf("shell %s: %+v", action, e)
+		}
+	}
+	send("/stop")
+	if m.busy {
+		t.Fatal("idle /stop started a turn")
 	}
 }
