@@ -49,22 +49,46 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		return nil, send(notification(cc.Session.ID, chunk("agent_message_chunk", str(a[0]))))
 	}
 	wire := client.NewWire(ctx, in, send, &o)
-	c, e := client.Open(ctx, o)
-	if e != nil {
-		return e
-	}
+	var c *client.Client
+	var e error
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait(); c.Close() }()
-	if err := cat.load(ctx, c); err != nil {
-		return err
-	}
+	defer func() {
+		cancel()
+		wg.Wait()
+		if c != nil {
+			c.Close()
+		}
+	}()
 	commands := map[string]g.Command{}
 	var available []object
-	for _, cmd := range c.Commands() {
-		if cmd.NS == "acp" {
-			commands["/"+cmd.Name] = cmd
-			available = append(available, object{"name": cmd.Name, "description": cmd.Desc})
+	// Hosts can launch the agent outside the project. Bind the workspace before
+	// loading project plugins or creating any session, not during initialize.
+	open := func(dir string) error {
+		if c != nil {
+			return nil
 		}
+		if o.CWD == "" && dir != "" {
+			if !filepath.IsAbs(dir) {
+				return errors.New("expected absolute workspace path")
+			}
+			o.CWD = dir
+		}
+		cl, err := client.Open(ctx, o)
+		if err != nil {
+			return err
+		}
+		if err := cat.load(ctx, cl); err != nil {
+			cl.Close()
+			return err
+		}
+		c = cl
+		for _, cmd := range c.Commands() {
+			if cmd.NS == "acp" {
+				commands["/"+cmd.Name] = cmd
+				available = append(available, object{"name": cmd.Name, "description": cmd.Desc})
+			}
+		}
+		return nil
 	}
 	sessions := map[string]g.Info{}
 	active := map[string]*g.Turn{}
@@ -106,6 +130,10 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		case "initialize":
 			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "sessionCapabilities": object{"list": object{}, "resume": object{}}, "promptCapabilities": object{"image": true, "embeddedContext": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
 		case "session/list":
+			if err := open(p.CWD); err != nil {
+				e = reply(nil, err)
+				break
+			}
 			rows, err := c.LocalSessions(ctx)
 			items := []object{}
 			dir, _ := filepath.EvalSymlinks(p.CWD)
@@ -117,8 +145,16 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			e = reply(object{"sessions": items}, err)
 		case "session/new", "session/load", "session/resume":
 			cwd, err := filepath.EvalSymlinks(p.CWD)
-			if err != nil || cwd != c.Options.CWD {
-				e = reply(nil, errors.New("cwd must match process directory"))
+			if err != nil || !filepath.IsAbs(cwd) {
+				e = reply(nil, errors.New("invalid workspace path"))
+				break
+			}
+			if err = open(cwd); err != nil {
+				e = reply(nil, err)
+				break
+			}
+			if cwd != c.Options.CWD {
+				e = reply(nil, errors.New("cwd must match the first workspace"))
 				break
 			}
 			if req.Method == "session/new" {

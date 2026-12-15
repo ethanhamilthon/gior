@@ -61,8 +61,10 @@ local g=require('gior')
 for _,name in ipairs({'alpha','beta'}) do
  g.provider.create{name=name,protocol='chat',url='http://localhost',discover=false,models={one={name='One'}}}
 end`}
+	workspace := o.CWD
+	o.CWD = ""
 	p := start(t, o)
-	r := p.call("session/new", object{"cwd": o.CWD, "mcpServers": []object{}})
+	r := p.call("session/new", object{"cwd": workspace, "mcpServers": []object{}})
 	p.call("session/prompt", object{"sessionId": r["sessionId"], "prompt": []object{{"type": "text", "text": "/usage"}}})
 	if len(p.updates) != 2 || p.updates[1]["sessionUpdate"] != "agent_message_chunk" {
 		t.Fatal(p.updates)
