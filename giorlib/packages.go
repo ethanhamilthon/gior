@@ -284,7 +284,9 @@ func newRepl() *repl {
 			v, e := json.Marshal(a[1])
 			return string(v), e
 		case "print":
-			fmt.Fprintln(&s.out, a[1])
+			line := fmt.Sprintln(a[1])
+			s.out.WriteString(line)
+			s.call.Turn.emit("tool.output.delta", line)
 		case "skill":
 			if v := s.reg.skills[str(a[1])]; v != nil {
 				return v["body"], nil

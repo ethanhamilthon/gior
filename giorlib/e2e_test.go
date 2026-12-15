@@ -86,7 +86,7 @@ func finish(t *testing.T, ctx context.Context, r *Runtime, turn *Turn, want stri
 	t.Helper()
 	var id string
 	var status string
-	var text strings.Builder
+	var text, arguments, output strings.Builder
 	var usage Usage
 	var started, finished, tools int
 	for e := range turn.Event() {
@@ -103,9 +103,21 @@ func finish(t *testing.T, ctx context.Context, r *Runtime, turn *Turn, want stri
 		case "text.delta":
 			require(t, started == finished+1, "text outside step")
 			text.WriteString(e.Text)
+		case "stream.reset":
+			arguments.Reset()
+		case "tool.delta":
+			require(t, started == finished+1 && tools == 0, "argument delta outside generation")
+			arguments.WriteString(e.Text)
 		case "tool.started":
+			require(t, arguments.Len() > 0 && arguments.String() == e.Text, "streamed arguments differ from tool call")
+			arguments.Reset()
+			output.Reset()
 			tools++
+		case "tool.output.delta":
+			require(t, tools == 1, "output outside execution")
+			output.WriteString(e.Text)
 		case "tool.finished":
+			require(t, output.Len() > 0 && output.String() == e.Text, "streamed print output differs from result")
 			tools--
 			require(t, tools == 0, "unpaired tool events")
 		case "step.finished":

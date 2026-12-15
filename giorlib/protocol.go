@@ -193,6 +193,12 @@ func (s *stream) call(index int, id, name, args string) error {
 	c.Arguments += args
 	return nil
 }
+func (s *stream) toolDelta(args string) {
+	s.startTool()
+	if args != "" {
+		s.emit("tool.delta", args)
+	}
+}
 func (s *stream) startTool() {
 	if !s.streamingTool {
 		s.streamingTool = true
@@ -226,6 +232,7 @@ func (s *stream) consume(v object) error {
 				pos = number(c["index"])
 			}
 			f := obj(c["function"])
+			s.toolDelta(str(f["arguments"]))
 			if err := s.call(pos, str(c["id"]), str(f["name"]), str(f["arguments"])); err != nil {
 				return err
 			}
@@ -248,7 +255,7 @@ func (s *stream) consume(v object) error {
 			s.startTool()
 		}
 	case "response.function_call_arguments.delta":
-		s.startTool()
+		s.toolDelta(str(v["delta"]))
 	case "response.output_item.done":
 		c := obj(v["item"])
 		if c["type"] == "function_call" {
@@ -282,6 +289,7 @@ func (s *stream) consume(v object) error {
 		d := obj(v["delta"])
 		switch d["type"] {
 		case "input_json_delta":
+			s.toolDelta(str(d["partial_json"]))
 			return s.call(index, "", "", str(d["partial_json"]))
 		case "text_delta":
 			s.delta(str(d["text"]))

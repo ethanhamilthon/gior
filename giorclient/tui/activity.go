@@ -11,52 +11,49 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 type progress struct {
-	calls          string
-	removed, added int
+	read, search, bash int
+	removed, added     int
 }
 
-func (p progress) changes() string {
-	if p.added == 0 && p.removed == 0 {
-		return ""
+const statusSeparator = muted + " · " + reset
+
+func (p progress) status(prefix string, width int) string {
+	if p.removed != 0 || p.added != 0 {
+		diff := fmt.Sprintf("%s\x1b[31m-%d%s/\x1b[32m+%d%s", statusSeparator, p.removed, muted, p.added, reset)
+		if ansi.StringWidth(prefix+diff) > width {
+			return prefix
+		}
+		prefix += diff
 	}
-	return fmt.Sprintf("%s · +%d/-%d%s", muted, p.added, p.removed, reset)
+	sep := " · "
+	for _, c := range []struct {
+		n    int
+		name string
+	}{{p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}} {
+		if c.n == 0 {
+			continue
+		}
+		part := fmt.Sprintf("%s%s%d %s%s", muted, sep, c.n, c.name, reset)
+		if ansi.StringWidth(prefix+part) > width {
+			break
+		}
+		prefix += part
+		sep = ", "
+	}
+	return prefix
 }
 
-// Tool calls and step resets share mu. Frame ticks read immutable snapshots.
+// Tool calls and turn resets share mu. Frame ticks read immutable snapshots.
 type tracker struct {
 	mu           sync.Mutex
 	latest       atomic.Pointer[progress]
-	order        []string
-	counts       map[string]int
 	path, before string
 	images       []string // send_image payloads, in the order the turn will accept them.
-}
-
-func (t *tracker) countCall(name string) string {
-	if name == "sh" {
-		name = "bash"
-	}
-	if t.counts == nil {
-		t.counts = make(map[string]int)
-	}
-	if t.counts[name] == 0 {
-		t.order = append(t.order, name)
-	}
-	t.counts[name]++
-	var s strings.Builder
-	for i, op := range t.order {
-		if i > 0 {
-			s.WriteString(", ")
-		}
-		if n := t.counts[op]; n > 1 {
-			fmt.Fprintf(&s, "%d ", n)
-		}
-		s.WriteString(op)
-	}
-	return s.String()
 }
 
 // takeImage returns the next image that send_image steered into the turn.
@@ -95,11 +92,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		p = progress{}
 		t.path, t.before = "", ""
 		t.images = nil
-		fallthrough
-	case "step.finished":
-		clear(t.counts)
-		t.order = t.order[:0]
-		p.calls = ""
 	case "image":
 		data, ok := "", len(args) == 2
 		if ok {
@@ -120,10 +112,15 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		if !nok || !aok || !cok {
 			return nil, fmt.Errorf("expected strings for name, argument and cwd")
 		}
-		p.calls = t.countCall(name)
-		t.latest.Store(&p)
+
 		t.path, t.before = "", ""
 		switch name {
+		case "read", "view", "send_image":
+			p.read++
+		case "ls", "glob", "grep":
+			p.search++
+		case "sh":
+			p.bash++
 		case "edit", "write", "append", "remove":
 			if !filepath.IsAbs(arg) {
 				arg = filepath.Join(cwd, arg)
@@ -138,7 +135,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 				t.path, t.before = arg, before
 			}
 		}
-		return nil, nil
 	case "finish":
 		if len(args) > 1 && args[1] == true && t.path != "" {
 			if after, ok := snapshotFile(t.path); ok {

@@ -12,7 +12,8 @@ import (
 func (m *ui) eventFrame(e g.Event) (string, bool) {
 	previous := m.phase
 	text := m.event(e)
-	if e.Kind == "reasoning.delta" || e.Kind == "text.delta" {
+	switch e.Kind {
+	case "reasoning.delta", "text.delta", "tool.delta", "tool.output.delta":
 		return text, text != "" || m.phase != previous
 	}
 	return text, true
@@ -31,33 +32,34 @@ func (m *ui) event(e g.Event) string {
 	}
 	switch e.Kind {
 	case "tool.streaming":
-		m.beginPhase(writingTool)
-	case "tool.started":
-		if m.phase != coding {
-			m.beginPhase(coding)
+		if m.phase != stream {
+			m.beginPhase(stream)
 		}
+	case "tool.delta":
+		m.countDelta(stream, e.Text)
+	case "tool.output.delta":
+		m.countDelta(code, e.Text)
+	case "tool.started":
+		m.beginPhase(code)
 		return m.flush()
 	case "stream.reset":
-		m.beginPhase(thinking)
+		m.beginPhase(request)
 		m.markdown = markdownBuffer{}
 		m.provisional.Reset()
 	case "stream.retry":
 		return m.message(system("Reconnecting... " + flat(e.Text)))
 	case "step.started":
-		m.beginPhase(thinking)
+		m.beginPhase(request)
 		m.streaming = true
 		m.provisional.Reset()
 	case "step.finished":
 		m.stepUsage = e.Usage
-		if m.tracker != nil {
-			m.tracker.info(m.ctx, []any{"step.finished"})
-		}
 		return m.flush()
 	case "turn.started":
 		m.reportedError = false
 		m.busy = true
 		m.started = time.Now()
-		m.beginPhase(thinking)
+		m.beginPhase(request)
 		m.live.Reset()
 	case "reasoning.delta":
 		m.countDelta(reasoning, e.Text)
@@ -67,7 +69,7 @@ func (m *ui) event(e g.Event) string {
 		} else {
 			m.live.WriteString(e.Text)
 		}
-		m.countDelta(writingText, e.Text)
+		m.countDelta(stream, e.Text)
 		return m.reply(e.Text, false)
 	case "input.accepted":
 		m.repaintInput = true
@@ -107,7 +109,7 @@ func (m *ui) event(e g.Event) string {
 			}
 			m.reportedError = false
 		} else if !started.IsZero() {
-			out += m.message(timer("✓", time.Since(started)) + m.tracker.snapshot().changes())
+			out += m.message(m.tracker.snapshot().status(timer("✓", time.Since(started)), max(0, m.width-1)))
 		}
 		if m.pending != (g.Settings{}) {
 			settings := m.pending
@@ -120,7 +122,7 @@ func (m *ui) event(e g.Event) string {
 	}
 	return ""
 }
-func (m *ui) separator() string {
+func (m *ui) statusSeparator() string {
 	if m.hasMessage {
 		return "\n"
 	}
@@ -132,7 +134,7 @@ func (m *ui) message(s string) string {
 	if s == "" {
 		return ""
 	}
-	return m.separator() + s + "\n"
+	return m.statusSeparator() + s + "\n"
 }
 
 func (m *ui) reply(delta string, final bool) string {
@@ -191,9 +193,6 @@ func activity(elapsed time.Duration) string {
 	return timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
 func formatElapsed(d time.Duration) string {
-	if d < time.Second {
-		return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
-	}
 	return strconv.FormatInt(int64(d/time.Second), 10) + " sec"
 }
 func timer(symbol string, elapsed time.Duration) string {
@@ -252,11 +251,10 @@ func (m *ui) userBlock(text string) string {
 type phase int
 
 const (
-	thinking phase = iota
+	request phase = iota
 	reasoning
-	writingText
-	writingTool
-	coding
+	stream
+	code
 )
 
 func (m *ui) beginPhase(p phase) {
@@ -271,26 +269,14 @@ func (m *ui) countDelta(p phase, text string) {
 	}
 	m.written += len(text)
 }
-func (m *ui) phaseStatus(p progress, width int) string {
-	elapsed := formatElapsed(time.Since(m.phaseStarted))
-	switch m.phase {
-	case coding:
-		label := "coding..."
-		if p.calls != "" {
-			label += " (" + p.calls + ")"
-		}
-		return ansi.Truncate(label, max(0, width-len(elapsed)-1), "…") + " " + elapsed
-	case writingTool:
-		return "writing... " + elapsed
-	case reasoning, writingText:
-		label := "writing..."
-		if m.phase == reasoning {
-			label = "reasoning..."
-		}
-		return fmt.Sprintf("%s %s · %.1f KB", label, elapsed, float64(m.written)/1024)
-	default:
-		return fmt.Sprintf("thinking... %s", elapsed)
+func (m *ui) phaseStatus() string {
+	label := [...]string{"request", "reasoning", "stream", "code"}[m.phase]
+	metrics := formatElapsed(time.Since(m.phaseStarted))
+	if m.phase != request {
+		kb := strconv.FormatFloat(float64(m.written)/1024, 'f', 1, 64)
+		metrics += "/" + strings.TrimSuffix(kb, ".0") + " KB"
 	}
+	return muted + "[" + reset + label + muted + " " + metrics + "]" + reset
 }
 
 type composerCache struct {
@@ -330,8 +316,8 @@ func (m *ui) layout() ([]string, int) {
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
 		p := m.tracker.snapshot()
-		prefix := activity(time.Since(m.started)) + p.changes() + muted + " · "
-		status := prefix + m.phaseStatus(p, w-ansi.StringWidth(prefix))
+		prefix := activity(time.Since(m.started)) + statusSeparator + m.phaseStatus()
+		status := p.status(prefix, w)
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
 	}
