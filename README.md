@@ -58,19 +58,21 @@ We're working on an official plugin for subscriptions. We're keeping it separate
 
 ## Developing Gior and building with it
 
+In 0.3.0, plugins register skills with `require('client').skill` instead of `require('gior').skill`. Use `require('client').mode()` to distinguish TUI, RPC and ACP. The TUI shows a configured context limit and estimated session cost when model rates are available. Rates are USD per million tokens; the ≥ symbol means that some earlier usage was not priced.
+
 If you're a developer looking to build something with Gior, you have three options:
 
 1. **Plugins.** The easiest way to get started is to ask Gior. It already knows how to write its own plugins. You can create global plugins or plugins for individual projects. Each plugin is just a directory of Lua code. Gior runs `init.lua`.
 2. **Clients.** Ask Gior about the RPC methods or have it build a prototype client. RPC is a thin wrapper around `giorlib` that exposes much of its functionality through simple methods. Use RPC if you're working in another language. If you're writing Go, see below.
 3. **SDK.** You can use `giorlib` directly. Here's how to build a simple client in Go.
 
-This example uses the Gior 0.2.0 API. You'll need Go, a C compiler, `pkg-config`, and the Lua 5.4 development files. In an empty directory, initialize a Go module:
+This example uses the Gior 0.3.0 API. You'll need Go, a C compiler, `pkg-config`, and the Lua 5.4 development files. In an empty directory, initialize a Go module:
 
 ```bash
 go mod init example.com/demo
 ```
 
-If the latest published version is still 0.1.x, point Go at a local checkout of Gior 0.2.0 first. Replace `/path/to/gior` with the path to the repository root:
+To test an unpublished build, optionally point Go at a local checkout. Replace `/path/to/gior` with the path to the repository root:
 
 ```bash
 go mod edit -replace github.com/ethanhamilthon/gior=/path/to/gior

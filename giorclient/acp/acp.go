@@ -132,7 +132,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				}
 			}
 		case "initialize":
-			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "sessionCapabilities": object{"list": object{}, "resume": object{}}, "promptCapabilities": object{"image": true, "embeddedContext": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
+			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "sessionCapabilities": object{"list": object{}, "resume": object{}}, "promptCapabilities": object{"image": true, "embeddedContext": true}}, "agentInfo": object{"name": "gior", "version": "0.3.0"}}, nil)
 		case "session/list":
 			if err := open(p.CWD); err != nil {
 				e = reply(nil, err)
