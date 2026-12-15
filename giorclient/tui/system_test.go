@@ -107,11 +107,11 @@ func TestStreamingLua(t *testing.T) {
 	m.width, m.height = 80, 24
 	m.event(g.Event{Kind: "turn.started"})
 	m.event(g.Event{Kind: "tool.streaming"})
-	if !strings.Contains(promptText(m), "streaming lua...") {
+	if !strings.Contains(promptText(m), "programming...") {
 		t.Fatal(promptText(m))
 	}
 	m.event(g.Event{Kind: "stream.reset"})
-	if m.streamingLua {
+	if m.phase != thinking {
 		t.Fatal("stale tool status")
 	}
 }

@@ -16,13 +16,13 @@ import (
 type ui struct {
 	exclude                          []string
 	noPlugins                        bool
-	streamingLua                     bool
+	phase                            phase
+	phaseStarted                     time.Time
+	written                          int
 	provisional                      strings.Builder
 	streaming                        bool
 	reportedError                    bool
 	images                           imageStore
-	reasoning                        []rune
-	writingAfter                     int // Last helper operation seen when assistant text arrived.
 	tracker                          *tracker
 	steering                         string
 	awaitingFirst                    bool
@@ -194,7 +194,6 @@ func (m *ui) start(o client.Options) error {
 	m.request++
 	m.pick = nil
 	m.live.Reset()
-	m.reasoning = nil
 	m.last = ""
 	m.flush()
 	m.hasMessage = m.initial != ""

@@ -10,12 +10,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 )
 
 type progress struct {
-	current        string
-	operation      int
+	command        string
+	shellStarted   time.Time
 	removed, added int
 }
 
@@ -90,10 +91,9 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		if !nok || !aok || !cok {
 			return nil, fmt.Errorf("expected strings for name, argument and cwd")
 		}
-		p.operation++
-		p.current = flat(name)
-		if arg != "" {
-			p.current += ": " + flat(arg[:min(512, len(arg))])
+		if name == "sh" {
+			p.command = flat(arg[:min(512, len(arg))])
+			p.shellStarted = time.Now()
 		}
 		t.latest.Store(&p)
 		t.path, t.before = "", ""
@@ -114,6 +114,8 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		}
 		return nil, nil
 	case "finish":
+		p.command = ""
+		p.shellStarted = time.Time{}
 		if len(args) > 1 && args[1] == true && t.path != "" {
 			if after, ok := snapshotFile(t.path); ok {
 				minus, plus := lineChanges(ctx, t.before, after)

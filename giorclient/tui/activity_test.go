@@ -88,14 +88,14 @@ assert(decode_json(encode_json('private'))=='private')`})
 	m.input.InsertMention("skill", "/docs/my skill.md")
 	m.update(key{name: "enter"})
 	m.update(key{name: "enter"})
-	if m.input.Value() != `adjust @"/docs/my skill.md"` || !strings.Contains(ansi.Strip(promptText(m)), " sec · steering...") || len(m.history) != 2 {
+	if m.input.Value() != `adjust @"/docs/my skill.md"` || !strings.Contains(ansi.Strip(promptText(m)), " sec · thinking...") || len(m.history) != 2 {
 		t.Fatal(m.input, m.history, promptText(m))
 	}
 	close(release)
 	if e := wait("tool.finished"); !strings.HasPrefix(e.Text, "a\nc\nd\n") {
 		t.Fatal(e.Text)
 	}
-	if p := m.tracker.snapshot(); p.current != "decode_json" || p.operation != 11 || p.removed != 5 || p.added != 5 {
+	if p := m.tracker.snapshot(); p.removed != 5 || p.added != 5 {
 		t.Fatalf("%+v", p)
 	}
 	checkUsage := func(want string) {
@@ -136,8 +136,8 @@ assert(decode_json(encode_json('private'))=='private')`})
 func TestTurnChanges(t *testing.T) {
 	m := ui{width: 80, height: 24, tracker: new(tracker)}
 	m.event(g.Event{Kind: "turn.started"})
-	m.tracker.latest.Store(&progress{current: "edit: main.go", added: 12, removed: 3})
-	if s := ansi.Strip(promptText(&m)); !strings.Contains(s, "+12/-3") || !strings.Contains(s, "main.go") {
+	m.tracker.latest.Store(&progress{added: 12, removed: 3})
+	if s := ansi.Strip(promptText(&m)); !strings.Contains(s, "+12/-3") || strings.Contains(s, "main.go") {
 		t.Fatal(s)
 	}
 	m.event(g.Event{Kind: "text.delta", Text: "Done"})
@@ -150,21 +150,29 @@ func TestTurnChanges(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	m := ui{width: 80, height: 24, busy: true, started: time.Now(), tracker: new(tracker)}
+	m := ui{width: 80, height: 24, tracker: new(tracker)}
 	check := func(want string) {
 		t.Helper()
 		if s := ansi.Strip(promptText(&m)); !strings.Contains(s, want) {
 			t.Fatal(s)
 		}
 	}
-	check("thinking")
+	m.event(g.Event{Kind: "turn.started"})
+	check("thinking... 0 sec")
 	m.event(g.Event{Kind: "text.delta", Text: "First"})
-	check("writing")
+	m.event(g.Event{Kind: "text.delta", Text: strings.Repeat("я", 512)})
+	check("writing... 0 sec · 1.0 KB")
+	m.event(g.Event{Kind: "tool.streaming"})
+	m.phaseStarted = time.Now().Add(-5 * time.Second)
+	m.event(g.Event{Kind: "tool.started"})
+	check("programming... 5 sec")
 	m.tracker.info(t.Context(), []any{"start", "read", "a.go", "."})
 	m.tracker.info(t.Context(), []any{"finish", true})
-	if s := ansi.Strip(promptText(&m)); !strings.Contains(s, "a.go") {
-		t.Fatal(s)
-	}
+	check("programming... 5 sec")
+	m.tracker.info(t.Context(), []any{"start", "sh", "go test ./...", "."})
+	check("sh: go test ./... 0 sec")
+	m.tracker.info(t.Context(), []any{"finish", false})
+	check("programming... 5 sec")
 	for _, kind := range []string{"input.accepted", "input.rejected"} {
 		m.steering = "queued"
 		m.input.SetValue("queued")
@@ -206,44 +214,41 @@ func TestReasoningStatus(t *testing.T) {
 	send("reasoning.delta", "private\n")
 	send("reasoning.delta", "\t pre\x07")
 	send("reasoning.delta", "view")
-	check("reasoning: private preview")
+	check("thinking... 0 sec")
 	m.steering = "update"
-	check("steering...")
+	check("thinking... 0 sec")
 	m.steering = ""
 	send("text.delta", "answer")
-	check("writing...")
+	check("writing... 0 sec · 0.0 KB")
 	send("reasoning.delta", "private")
 	send("tool.started", "secret")
-	m.tracker.latest.Store(&progress{operation: 1, current: "read: file"})
+	check("programming... 0 sec")
 	send("tool.finished", "")
 	send("step.finished", "")
 	send("step.started", "")
-	check("read: file")
+	check("thinking... 0 sec")
 	send("reasoning.delta", "more")
-	check("reasoning: more")
+	check("thinking... 0 sec")
 	send("error", "test")
-	check("read: file")
+	check("thinking... 0 sec")
 	send("reasoning.delta", "private")
 	send("turn.finished", "cancelled")
-	if m.last != "answer" || len(m.reasoning) != 0 {
+	if m.last != "answer" {
 		t.Fatal(m.last)
 	}
 	m.tracker.latest.Store(&progress{})
 	send("turn.started", "")
-	check("thinking...")
+	check("thinking... 0 sec")
 }
 
-func TestReasoningResize(t *testing.T) {
-	m := ui{height: 24}
+func TestShellResize(t *testing.T) {
+	m := ui{height: 24, tracker: new(tracker)}
 	m.event(g.Event{Kind: "turn.started"})
-	m.event(g.Event{Kind: "reasoning.delta", Text: strings.Repeat("界", 10000) + "end"})
-	if len(m.reasoning) > 4096 {
-		t.Fatal(len(m.reasoning))
-	}
+	m.tracker.info(t.Context(), []any{"start", "sh", strings.Repeat("界", 100), "."})
 	for m.width = 2; m.width <= 100; m.width++ {
 		lines, _ := m.layout()
 		s := ansi.Strip(lines[0])
-		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "reasoning: …") || !strings.HasSuffix(s, "end"))) {
+		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "sh: ") || !strings.HasSuffix(s, "… 0 sec"))) {
 			t.Fatalf("%d: %q", m.width, s)
 		}
 	}

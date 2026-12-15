@@ -11,14 +11,13 @@ import (
 
 func (m *ui) eventFrame(e g.Event) (string, bool) {
 	// Buffered text only needs a frame when the status changes to writing.
-	writing := (m.live.Len() > 0 || m.provisional.Len() > 0) && len(m.reasoning) == 0
-	operation := m.writingAfter
+	writing := m.phase == writingText
 	text := m.event(e)
 	switch e.Kind {
 	case "reasoning.delta":
-		return text, false // Preview updates ride the activity ticker.
+		return text, false
 	case "text.delta":
-		return text, text != "" || !writing || operation != m.writingAfter
+		return text, text != "" || !writing
 	}
 	return text, true
 }
@@ -35,40 +34,31 @@ func (m *ui) event(e g.Event) string {
 		}
 	}
 	switch e.Kind {
-	case "tool.streaming":
-		m.streamingLua = true
-	case "step.started", "stream.reset", "tool.started", "step.finished", "turn.finished", "error":
-		m.streamingLua = false
-	}
-	switch e.Kind {
+	case "tool.streaming", "tool.started":
+		if m.phase != programming {
+			m.beginPhase(programming)
+		}
+		if e.Kind == "tool.started" {
+			return m.flush()
+		}
 	case "stream.reset":
+		m.beginPhase(thinking)
 		m.markdown = markdownBuffer{}
 		m.provisional.Reset()
-		m.reasoning = nil
 	case "stream.retry":
 		return m.message(system("Reconnecting... " + flat(e.Text)))
 	case "step.started":
+		m.beginPhase(thinking)
 		m.streaming = true
 		m.provisional.Reset()
-		m.reasoning = nil
 	case "step.finished":
 		m.stepUsage = e.Usage
-		m.reasoning = nil
 		return m.flush()
-	case "reasoning.delta":
-		// Retain a short tail for resizing, not the full stream.
-		const limit = 4096
-		for _, ch := range e.Text {
-			if len(m.reasoning) == limit {
-				m.reasoning = m.reasoning[:copy(m.reasoning, m.reasoning[limit/2:])]
-			}
-			m.reasoning = append(m.reasoning, ch)
-		}
 	case "turn.started":
-		m.reasoning = nil
 		m.reportedError = false
 		m.busy = true
 		m.started = time.Now()
+		m.beginPhase(thinking)
 		m.live.Reset()
 	case "text.delta":
 		if m.streaming {
@@ -77,13 +67,12 @@ func (m *ui) event(e g.Event) string {
 			m.live.WriteString(e.Text)
 		}
 		if e.Text != "" {
-			m.reasoning = nil
-			m.writingAfter = m.tracker.snapshot().operation
+			if m.phase != writingText {
+				m.beginPhase(writingText)
+			}
+			m.written += len(e.Text)
 		}
 		return m.reply(e.Text, false)
-	case "tool.started":
-		m.reasoning = nil
-		return m.flush()
 	case "input.accepted":
 		m.repaintInput = true
 		if e.Text == "" && m.tracker.takeImage() != "" {
@@ -99,13 +88,11 @@ func (m *ui) event(e g.Event) string {
 		}
 		return m.flush() + m.message(system("Not sent: "+flat(e.Text)))
 	case "error":
-		m.reasoning = nil
 		m.reportedError = true
 		return m.flush() + m.message(system("error: "+flat(e.Text)))
 	case "warning", "activity", "notice":
 		return m.message(system(flat(e.Text)))
 	case "turn.finished":
-		m.reasoning = nil
 		m.stepUsage = nil
 		m.busy = false
 		if m.a != nil {
@@ -259,19 +246,32 @@ func (m *ui) userBlock(text string) string {
 	rows, _, _ := (editor{left: quoteLiteral.Replace(clean(text))}).rows(m.inputWidth())
 	return strings.Join(field(rows, max(0, m.width-1), 1), "\n") + "\n"
 }
-func previewTail(s string, width int) string {
-	if width <= 1 {
-		return "…"
+
+type phase int
+
+const (
+	thinking phase = iota
+	writingText
+	programming
+)
+
+func (m *ui) beginPhase(p phase) {
+	m.phase, m.phaseStarted, m.written = p, time.Now(), 0
+}
+func (m *ui) phaseStatus(p progress, width int) string {
+	if !p.shellStarted.IsZero() {
+		suffix := fmt.Sprintf(" %d sec", time.Since(p.shellStarted)/time.Second)
+		return ansi.Truncate("sh: "+p.command, max(0, width-len(suffix)), "…") + suffix
 	}
-	if excess := ansi.StringWidth(s) - width; excess > 0 {
-		tail := ansi.TruncateLeft(s, excess+1, "…")
-		// A wide grapheme can straddle the cut. Drop it, not the newest text.
-		if ansi.StringWidth(tail) > width {
-			return ansi.TruncateLeft(s, excess+2, "…")
-		}
-		return tail
+	elapsed := time.Since(m.phaseStarted) / time.Second
+	switch m.phase {
+	case programming:
+		return fmt.Sprintf("programming... %d sec", elapsed)
+	case writingText:
+		return fmt.Sprintf("writing... %d sec · %.1f KB", elapsed, float64(m.written)/1024)
+	default:
+		return fmt.Sprintf("thinking... %d sec", elapsed)
 	}
-	return s
 }
 
 type composerCache struct {
@@ -312,20 +312,7 @@ func (m *ui) layout() ([]string, int) {
 	if m.busy && !m.started.IsZero() && h >= 3 {
 		p := m.tracker.snapshot()
 		prefix := activity(time.Since(m.started)) + p.changes() + muted + " · "
-		switch preview := flat(string(m.reasoning)); {
-		case m.steering != "":
-			p.current = "steering..."
-		case m.streamingLua:
-			p.current = "streaming lua..."
-		case preview != "":
-			prefix += "reasoning: "
-			p.current = "\x1b[3m" + previewTail(preview, w-ansi.StringWidth(prefix))
-		case (m.live.Len() > 0 || m.provisional.Len() > 0) && m.writingAfter == p.operation:
-			p.current = "writing..."
-		case p.current == "":
-			p.current = "thinking..."
-		}
-		status := prefix + p.current
+		status := prefix + m.phaseStatus(p, w-ansi.StringWidth(prefix))
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
 	}
