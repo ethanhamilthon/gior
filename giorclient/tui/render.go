@@ -35,8 +35,8 @@ func (m *ui) event(e g.Event) string {
 	}
 	switch e.Kind {
 	case "tool.streaming", "tool.started":
-		if m.phase != programming {
-			m.beginPhase(programming)
+		if m.phase != coding {
+			m.beginPhase(coding)
 		}
 		if e.Kind == "tool.started" {
 			return m.flush()
@@ -53,6 +53,9 @@ func (m *ui) event(e g.Event) string {
 		m.provisional.Reset()
 	case "step.finished":
 		m.stepUsage = e.Usage
+		if m.tracker != nil {
+			m.tracker.info(m.ctx, []any{"step.finished"})
+		}
 		return m.flush()
 	case "turn.started":
 		m.reportedError = false
@@ -258,21 +261,21 @@ type phase int
 const (
 	thinking phase = iota
 	writingText
-	programming
+	coding
 )
 
 func (m *ui) beginPhase(p phase) {
 	m.phase, m.phaseStarted, m.written = p, time.Now(), 0
 }
 func (m *ui) phaseStatus(p progress, width int) string {
-	if !p.shellStarted.IsZero() {
-		suffix := " " + formatElapsed(time.Since(p.shellStarted))
-		return ansi.Truncate("sh: "+p.command, max(0, width-len(suffix)), "…") + suffix
-	}
 	elapsed := formatElapsed(time.Since(m.phaseStarted))
 	switch m.phase {
-	case programming:
-		return fmt.Sprintf("programming... %s", elapsed)
+	case coding:
+		label := "coding..."
+		if p.calls != "" {
+			label += " (" + p.calls + ")"
+		}
+		return ansi.Truncate(label, max(0, width-len(elapsed)-1), "…") + " " + elapsed
 	case writingText:
 		return fmt.Sprintf("writing... %s · %.1f KB", elapsed, float64(m.written)/1024)
 	default:

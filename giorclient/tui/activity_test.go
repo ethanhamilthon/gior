@@ -178,14 +178,23 @@ func TestStatus(t *testing.T) {
 	m.event(g.Event{Kind: "tool.streaming"})
 	m.phaseStarted = time.Now().Add(-5 * time.Second)
 	m.event(g.Event{Kind: "tool.started"})
-	check("programming... 5 sec")
+	check("coding... 5 sec")
 	m.tracker.info(t.Context(), []any{"start", "read", "a.go", "."})
 	m.tracker.info(t.Context(), []any{"finish", true})
-	check("programming... 5 sec")
+	check("coding... (read) 5 sec")
 	m.tracker.info(t.Context(), []any{"start", "sh", "go test ./...", "."})
-	check("sh: go test ./... N ms")
+	check("coding... (read, bash) 5 sec")
 	m.tracker.info(t.Context(), []any{"finish", false})
-	check("programming... 5 sec")
+	check("coding... (read, bash) 5 sec")
+	for _, op := range []string{"grep", "read", "grep", "grep"} {
+		m.tracker.info(t.Context(), []any{"start", op, "a.go", "."})
+		m.tracker.info(t.Context(), []any{"finish", true})
+	}
+	check("coding... (2 read, bash, 3 grep) 5 sec")
+	m.event(g.Event{Kind: "step.finished"})
+	m.event(g.Event{Kind: "step.started"})
+	m.event(g.Event{Kind: "tool.streaming"})
+	check("coding... N ms")
 	for _, kind := range []string{"input.accepted", "input.rejected"} {
 		m.steering = "queued"
 		m.input.SetValue("queued")
@@ -235,7 +244,7 @@ func TestReasoningStatus(t *testing.T) {
 	check("writing... N ms · 0.0 KB")
 	send("reasoning.delta", "private")
 	send("tool.started", "secret")
-	check("programming... N ms")
+	check("coding... N ms")
 	send("tool.finished", "")
 	send("step.finished", "")
 	send("step.started", "")
@@ -254,14 +263,15 @@ func TestReasoningStatus(t *testing.T) {
 	check("thinking... N ms")
 }
 
-func TestShellResize(t *testing.T) {
+func TestCodingResize(t *testing.T) {
 	m := ui{height: 24, tracker: new(tracker)}
 	m.event(g.Event{Kind: "turn.started"})
-	m.tracker.info(t.Context(), []any{"start", "sh", strings.Repeat("界", 100), "."})
+	m.event(g.Event{Kind: "tool.started"})
+	m.tracker.latest.Store(&progress{calls: strings.Repeat("界", 100)})
 	for m.width = 2; m.width <= 100; m.width++ {
 		lines, _ := m.layout()
 		s := ansi.Strip(lines[0])
-		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "sh: ") || !strings.HasSuffix(milliseconds.ReplaceAllString(s, "N ms"), "… N ms"))) {
+		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "coding...") || !strings.HasSuffix(milliseconds.ReplaceAllString(s, "N ms"), "… N ms"))) {
 			t.Fatalf("%d: %q", m.width, s)
 		}
 	}

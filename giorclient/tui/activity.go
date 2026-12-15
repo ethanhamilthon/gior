@@ -10,13 +10,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unicode/utf8"
 )
 
 type progress struct {
-	command        string
-	shellStarted   time.Time
+	calls          string
 	removed, added int
 }
 
@@ -27,12 +25,38 @@ func (p progress) changes() string {
 	return fmt.Sprintf("%s · +%d/-%d%s", muted, p.added, p.removed, reset)
 }
 
-// Only the plugin VM writes. The terminal reads immutable snapshots on its frame tick.
+// Tool calls and step resets share mu. Frame ticks read immutable snapshots.
 type tracker struct {
 	mu           sync.Mutex
 	latest       atomic.Pointer[progress]
+	order        []string
+	counts       map[string]int
 	path, before string
 	images       []string // send_image payloads, in the order the turn will accept them.
+}
+
+func (t *tracker) countCall(name string) string {
+	if name == "sh" {
+		name = "bash"
+	}
+	if t.counts == nil {
+		t.counts = make(map[string]int)
+	}
+	if t.counts[name] == 0 {
+		t.order = append(t.order, name)
+	}
+	t.counts[name]++
+	var s strings.Builder
+	for i, op := range t.order {
+		if i > 0 {
+			s.WriteString(", ")
+		}
+		if n := t.counts[op]; n > 1 {
+			fmt.Fprintf(&s, "%d ", n)
+		}
+		s.WriteString(op)
+	}
+	return s.String()
 }
 
 // takeImage returns the next image that send_image steered into the turn.
@@ -71,6 +95,11 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		p = progress{}
 		t.path, t.before = "", ""
 		t.images = nil
+		fallthrough
+	case "step.finished":
+		clear(t.counts)
+		t.order = t.order[:0]
+		p.calls = ""
 	case "image":
 		data, ok := "", len(args) == 2
 		if ok {
@@ -91,10 +120,7 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		if !nok || !aok || !cok {
 			return nil, fmt.Errorf("expected strings for name, argument and cwd")
 		}
-		if name == "sh" {
-			p.command = flat(arg[:min(512, len(arg))])
-			p.shellStarted = time.Now()
-		}
+		p.calls = t.countCall(name)
 		t.latest.Store(&p)
 		t.path, t.before = "", ""
 		switch name {
@@ -114,8 +140,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		}
 		return nil, nil
 	case "finish":
-		p.command = ""
-		p.shellStarted = time.Time{}
 		if len(args) > 1 && args[1] == true && t.path != "" {
 			if after, ok := snapshotFile(t.path); ok {
 				minus, plus := lineChanges(ctx, t.before, after)
