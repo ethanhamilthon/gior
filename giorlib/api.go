@@ -98,6 +98,13 @@ func api(c CallContext, name string, a []any) (object, error) {
 			id = i.ID
 		}
 		e = r.update(ctx, id, settings{Provider: str(m["provider"]), Model: str(m["model"]), Effort: str(m["effort"]), Title: str(m["title"])}, str(m["if_title"]))
+		if e == nil && c.Session != nil && i.ID == id {
+			updated, err := r.info(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			*c.Session = updated
+		}
 	case "session.list":
 		var rows []Info
 		rows, e = r.Sessions(ctx)

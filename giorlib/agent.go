@@ -238,8 +238,7 @@ func (r *Runtime) Draft(i Info) string {
 		i.Title = "New session"
 	}
 	r.drafts[i.ID] = i
-	id := i.ID
-	return id
+	return i.ID
 }
 func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	rec, e := o.Input.record()

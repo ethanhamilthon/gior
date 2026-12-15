@@ -24,7 +24,6 @@ var sandbox string
 var scheduler string
 
 type CallContext struct {
-	depth   int
 	Context context.Context
 	Runtime *Runtime
 	Turn    *Turn
@@ -183,10 +182,6 @@ func (b binding) invoke(c CallContext, args []any) (object, error) {
 	if p == nil {
 		return nil, errors.New("unknown function")
 	}
-	if c.depth >= 64 {
-		return nil, errors.New("package call depth exceeded")
-	}
-	c.depth++
 	c.Package = p.name
 	key := newID()
 	var id any = b.id
@@ -216,6 +211,10 @@ func (p *machine) service(c CallContext, op string, args []any) (out object) {
 			out["error"] = fmt.Sprint(x)
 		}
 	}()
+	// A raw coroutine.yield must not bypass the REPL allowlist.
+	if (p.reg != nil) != (op == "api" || op == "module") {
+		return object{"error": "invalid yield"}
+	}
 	name := str(args[0])
 	a := args[1:]
 	var err error

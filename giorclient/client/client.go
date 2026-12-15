@@ -256,7 +256,12 @@ func (c *Client) Select(ctx context.Context, o Options) error {
 		}
 	}
 	if i.ID == "" {
-		i.ID = c.Draft(i)
+		id := c.Draft(i)
+		draft, err := c.Session(ctx, id)
+		if err != nil {
+			return err
+		}
+		i = draft.Info
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

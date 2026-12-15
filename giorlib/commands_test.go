@@ -72,3 +72,40 @@ func TestREPL(t *testing.T) {
 		}
 	}
 }
+func TestYieldDoesNotBlockOtherSession(t *testing.T) {
+	ctx := t.Context()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	r, err := Open(Options{Database: ":memory:", Client: Module{"pause": func(c CallContext, a []any) (any, error) {
+		close(entered)
+		select {
+		case <-release:
+		case <-c.Context.Done():
+		}
+		return "resumed", nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	err = r.Load(ctx, "test", map[string]string{"init": `local g=require('gior');g.fn('pause',require('client').pause);g.fn('other',function()return 'ready' end)`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(id, fn string) string {
+		s := &repl{}
+		tr := &Turn{ctx: ctx, id: id, rt: r, state: s, events: make(chan Event, 2)}
+		if err := s.prepare(tr); err != nil {
+			return err.Error()
+		}
+		return s.execute(tr, Call{Arguments: `{"Code":"print(` + fn + `())"}`}).Text
+	}
+	done := make(chan string)
+	go func() { done <- run("first", "pause") }()
+	<-entered
+	got := run("second", "other")
+	close(release)
+	if text := <-done; got != "ready\n" || text != "resumed\n" {
+		t.Fatal(got, text)
+	}
+}
