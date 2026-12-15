@@ -68,7 +68,7 @@ type engine struct {
 }
 
 func newEngine(src string) *engine {
-	e := &engine{vm: lua.New(nil)}
+	e := &engine{vm: lua.New()}
 	if err := e.vm.Exec(context.Background(), scheduler+"\n"+src); err != nil {
 		panic(err)
 	}

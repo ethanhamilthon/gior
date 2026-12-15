@@ -32,7 +32,7 @@ func TestTurnProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"sh", "read", "send_image", "glob", "grep", "ls", "encode_json"} {
+	for _, name := range []string{"sh", "read", "send_image", "glob", "grep", "ls", "json_encode"} {
 		track("start", name, "", "")
 		track("finish", true)
 	}

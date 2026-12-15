@@ -49,7 +49,7 @@ g.llm=bind('api','llm'); g.models=bind('api','models');g.log=bind('api','log')
   for _,name in ipairs(methods) do client[name]=bind('module',name) end
   local loaded={gior=g,client=client}
   local env=copy(_G)
-  env._G,env.print,env.package,env._host=env,print,copy(package),nil
+  env._G,env.print,env.package=env,print,copy(package)
   env.dispatch,env.schedule,env.commit=nil,nil,nil
   env.package.loaded=loaded
   local loading={}

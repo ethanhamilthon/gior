@@ -17,23 +17,21 @@ import "C"
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"runtime/cgo"
 	"unsafe"
 )
 
 type Null = jsonvalue.Null
-type Host func(context.Context, []any) (any, error)
 type VM struct {
 	l      *C.lua_State
 	handle cgo.Handle
 	ctx    context.Context
-	host   Host
 }
 
-func New(host Host) *VM {
-	v := &VM{l: C.luaL_newstate(), ctx: context.Background(), host: host}
+func New() *VM {
+	v := &VM{l: C.luaL_newstate(), ctx: context.Background()}
 	v.handle = cgo.NewHandle(v)
 	C.setup(v.l, C.uintptr_t(v.handle))
 	return v
@@ -150,7 +148,7 @@ func (v *VM) Run(ctx context.Context, code string, args ...any) (any, error) {
 	return v.run(ctx, code, true, args...)
 }
 
-// Exec only captures host output; returned values may include functions, userdata or cycles.
+// Exec discards the result; returned values may include functions, userdata or cycles.
 func (v *VM) Exec(ctx context.Context, code string) error {
 	_, err := v.run(ctx, code, false)
 	return err
@@ -184,34 +182,4 @@ func cancelled(h C.uintptr_t) C.int {
 		return 1
 	}
 	return 0
-}
-
-//export dispatch
-func dispatch(h C.uintptr_t, l *C.lua_State) (result C.int) {
-	defer func() {
-		if r := recover(); r != nil {
-			push(l, fmt.Sprint(r))
-			result = -1
-		}
-	}()
-	v := cgo.Handle(h).Value().(*VM)
-	args := make([]any, int(C.lua_gettop(l)))
-	for i := range args {
-		x, err := value(l, C.int(i+1), 0, map[unsafe.Pointer]bool{})
-		if err != nil {
-			push(l, err.Error())
-			return -1
-		}
-		args[i] = x
-	}
-	if C.lua_checkstack(l, 128) == 0 {
-		return -1
-	}
-	x, err := v.host(v.ctx, args)
-	if err != nil {
-		push(l, err.Error())
-		return -1
-	}
-	push(l, x)
-	return 1
 }
