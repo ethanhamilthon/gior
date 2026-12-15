@@ -103,6 +103,10 @@ func TestTools(t *testing.T) {
 	p.call("session/prompt", object{"sessionId": sid, "prompt": []object{{"type": "text", "text": "run"}}})
 	for _, u := range p.updates {
 		if u["sessionUpdate"] == "tool_call_update" {
+			input := u["rawInput"].(object)
+			if u["title"] != "Lua" || input["command"] != input["code"] || input["code"] != `write('out','abc');append('out','d'); print('result')` {
+				t.Fatal(u)
+			}
 			parts := u["content"].([]any)
 			if len(parts) != 4 || parts[2].(object)["newText"] != "abcd" || u["rawOutput"] != "result\n" {
 				t.Fatal(u)

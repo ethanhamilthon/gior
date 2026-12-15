@@ -11,6 +11,7 @@ type stream struct {
 	emit    func(object) error
 	id      string
 	seq     int
+	code    string
 	content []object
 }
 
@@ -23,9 +24,16 @@ func (s *stream) start(id, args string) error {
 		input.Code = args
 	}
 	s.seq++
+	s.code = input.Code
 	s.id = fmt.Sprintf("%s-%d", id, s.seq)
 	s.content = []object{content("```lua\n" + input.Code + "\n```")}
-	return s.emit(object{"sessionUpdate": "tool_call", "toolCallId": s.id, "title": "Lua", "kind": "execute", "status": "in_progress", "rawInput": object{"code": input.Code}, "content": s.content})
+	return s.emit(s.toolUpdate("tool_call", "in_progress"))
+}
+
+// Some clients render only the last update and read execute input as a command.
+func (s *stream) toolUpdate(kind, status string) object {
+	return object{"sessionUpdate": kind, "toolCallId": s.id, "title": "Lua", "kind": "execute", "status": status,
+		"rawInput": object{"code": s.code, "command": s.code}, "content": s.content}
 }
 func (s *stream) finish(text string) error {
 	if s.id == "" {
@@ -38,7 +46,10 @@ func (s *stream) finish(text string) error {
 	if text != "" {
 		s.content = append(s.content, content(text))
 	}
-	err := s.emit(object{"sessionUpdate": "tool_call_update", "toolCallId": s.id, "status": status, "rawOutput": text, "content": s.content})
+	update := s.toolUpdate("tool_call_update", status)
+	update["rawOutput"] = text
+	err := s.emit(update)
+	s.code = ""
 	s.content = nil
 	s.id = ""
 	return err
