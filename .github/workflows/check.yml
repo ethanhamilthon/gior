@@ -22,7 +22,16 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install lua@5.4 pkgconf
       - run: sh -n scripts/get.sh
-      - run: make lint package loc
+      - run: make lint build loc
+      - run: go test ./...
+      - name: Package release
+        run: |
+          name=gior-$(cat VERSION)-$(go env GOOS)-$(go env GOARCH)
+          mkdir -p "dist/$name"
+          cp bin/gior README.md LICENSE VERSION scripts/install.sh "dist/$name/"
+          cd dist
+          COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: gior-${{ matrix.os }}

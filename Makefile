@@ -19,9 +19,7 @@ lint:
 	go vet ./...
 install: build
 	@BIN_DIR="$(BIN_DIR)" sh scripts/install.sh
-.PHONY: package live
-package: build
-	sh scripts/package.sh bin/gior $(VERSION) $$(go env GOOS) $$(go env GOARCH)
+.PHONY: live
 live:
 	go test -race -cover -tags live -v -count=1 ./giorlib
 loc:
