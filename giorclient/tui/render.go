@@ -39,6 +39,10 @@ func (m *ui) event(e g.Event) string {
 		m.countDelta(stream, e.Text)
 	case "tool.output.delta":
 		m.countDelta(code, e.Text)
+	case "drop", "recover":
+		if e.Change != nil {
+			m.tracker.info(m.ctx, []any{e.Kind, e.Change.Outputs + e.Change.Images})
+		}
 	case "skill.read":
 		m.tracker.info(m.ctx, []any{e.Kind})
 	case "tool.started":

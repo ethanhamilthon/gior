@@ -14,6 +14,13 @@ func obj(x any) object     { v, _ := x.(object); return v }
 func items(x any) []any    { v, _ := x.([]any); return v }
 func encoded(v any) string { b, _ := json.Marshal(v); return string(b) }
 func imageBlock(proto string, img Image) object {
+	if img.Dropped {
+		kind := "text"
+		if proto == "responses" {
+			kind = "input_text"
+		}
+		return object{"type": kind, "text": fmt.Sprintf(`[image dropped, use recover(%q) if you need it]`, img.ID)}
+	}
 	url := "data:" + img.MIME + ";base64," + img.Data
 	switch proto {
 	case "messages":
@@ -23,9 +30,16 @@ func imageBlock(proto string, img Image) object {
 	}
 	return object{"type": "image_url", "image_url": object{"url": url}}
 }
+
+const luaDescription = `Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output and skill(name) to read instructions. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.
+
+Context is limited. Proactively drop large outputs and outdated images once you've extracted the information you need.
+Use drop(id, ...) to drop tool outputs, drop_images() to drop all images or drop_images({keep=N}) to keep the latest N. Use recover(id, ...) to restore dropped content. Dropping never deletes data.
+When dropping content, leave a brief Lua comment (--) explaining why and summarizing any key information worth remembering.`
+
 func payload(p string, i Info, system string, history []Record, tools bool) object {
 	schema := object{"type": "object", "properties": object{"code": object{"type": "string"}}, "required": []string{"code"}, "additionalProperties": false}
-	fn := object{"name": "lua", "description": "Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output and skill(name) to read instructions. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.", "parameters": schema}
+	fn := object{"name": "lua", "description": luaDescription, "parameters": schema}
 	body := object{"model": i.Model, "stream": true}
 	var msgs []any
 	effort := i.Effort
@@ -72,6 +86,13 @@ func payload(p string, i Info, system string, history []Record, tools bool) obje
 	}
 	var pendingImages []any
 	for index, r := range history {
+		if r.Role == "tool" && r.ID != "" {
+			if r.Dropped {
+				r.Text = fmt.Sprintf(`[dropped, use recover(%q) if you need it]`, r.ID)
+			} else {
+				r.Text = fmt.Sprintf(`[use drop(%q) to drop this output]`, r.ID) + "\n" + r.Text
+			}
+		}
 		if r.Source != p {
 			r.Reasoning = nil
 			r.ReasoningText = ""

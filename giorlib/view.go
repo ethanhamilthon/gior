@@ -54,5 +54,5 @@ func validateImage(data string) (Image, error) {
 	if _, _, err = image.Decode(bytes.NewReader(b)); err != nil {
 		return Image{}, err
 	}
-	return Image{"image/" + format, base64.StdEncoding.EncodeToString(b)}, nil
+	return Image{MIME: "image/" + format, Data: base64.StdEncoding.EncodeToString(b)}, nil
 }

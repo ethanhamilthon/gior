@@ -17,6 +17,7 @@ import (
 
 type progress struct {
 	skill, read, search, bash int
+	dropped, recovered        int
 	removed, added            int
 }
 
@@ -34,7 +35,10 @@ func (p progress) status(prefix string, width int) string {
 	for _, c := range []struct {
 		n    int
 		name string
-	}{{p.skill, "skill"}, {p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}} {
+	}{{p.skill, "skill"}, {p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}, {p.dropped, "drop"}, {p.recovered, "recover"}} {
+		if c.name == "drop" {
+			sep = " · "
+		}
 		if c.n == 0 {
 			continue
 		}
@@ -88,6 +92,19 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 	}
 	p := t.snapshot()
 	switch args[0] {
+	case "drop", "recover":
+		if len(args) != 2 {
+			return nil, fmt.Errorf("expected change count")
+		}
+		n, ok := args[1].(int)
+		if !ok {
+			return nil, fmt.Errorf("expected change count")
+		}
+		if args[0] == "drop" {
+			p.dropped += n
+		} else {
+			p.recovered += n
+		}
 	case "skill.read":
 		p.skill++
 	case "reset":

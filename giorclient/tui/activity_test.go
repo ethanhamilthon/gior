@@ -81,3 +81,12 @@ func TestSteeringEditor(t *testing.T) {
 		t.Fatal("lost edited draft")
 	}
 }
+func TestContextProgress(t *testing.T) {
+	m := ui{tracker: new(tracker)}
+	m.event(g.Event{Kind: "skill.read"})
+	m.event(g.Event{Kind: "drop", Change: &g.ContextChange{Images: 30}})
+	m.event(g.Event{Kind: "recover", Change: &g.ContextChange{Images: 2, Outputs: 1}})
+	if got := ansi.Strip(m.tracker.snapshot().status("22 sec", 80)); got != "22 sec · 1 skill · 30 drop, 3 recover" {
+		t.Fatal(got)
+	}
+}

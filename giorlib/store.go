@@ -29,9 +29,16 @@ type provider struct {
 	Key                 string `json:",omitempty"`
 }
 
-type Image struct{ MIME, Data string }
+type Image struct {
+	MIME, Data string
+	ID         string `json:",omitempty"`
+	Dropped    bool   `json:",omitempty"`
+}
 type Call struct{ ID, Arguments string }
 type Record struct {
+	seq                int64
+	ID                 string `json:",omitempty"`
+	Dropped            bool   `json:",omitempty"`
 	Role, Text, CallID string
 	Calls              []Call            `json:",omitempty"`
 	Images             []Image           `json:",omitempty"`

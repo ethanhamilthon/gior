@@ -18,9 +18,14 @@ import (
 )
 
 type settings struct{ Provider, Model, Effort, Title string }
+type ContextChange struct {
+	Outputs int `json:"outputs"`
+	Images  int `json:"images"`
+}
 type Event struct {
-	Old, New  string `json:",omitempty"`
-	Automatic bool   `json:",omitempty"`
+	Change    *ContextChange `json:",omitempty"`
+	Old, New  string         `json:",omitempty"`
+	Automatic bool           `json:",omitempty"`
 	Kind      string
 	SessionID string
 	TurnID    string `json:",omitempty"`
@@ -64,6 +69,9 @@ type Turn struct {
 	id, turn string
 	info     Info
 	history  []Record
+	ids      map[string]target
+	dirty    map[int]bool
+	changes  []Event
 	state    *repl
 	mu       sync.Mutex
 	pending  []*Record
@@ -305,11 +313,12 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	if !validEffort(i.Effort) {
 		return nil, errors.New("unsupported effort")
 	}
-	hist, e := query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
+	hist, e := turnHistory(ctx, tx, id)
 	if e != nil {
 		return nil, e
 	}
-	t := &Turn{rt: r, events: make(chan Event, 128), turn: newID(), id: id, info: i, history: hist}
+	t := &Turn{rt: r, events: make(chan Event, 128), turn: newID(), id: id, info: i, history: hist, ids: map[string]target{}, dirty: map[int]bool{}}
+	t.indexRecords(hist, 0)
 	if _, e = tx.Exec("INSERT OR REPLACE INTO locks VALUES(?,?,?)", id, os.Getpid(), t.turn); e != nil {
 		return nil, e
 	}
@@ -355,8 +364,17 @@ func (t *Turn) commit(i Info, records ...Record) error {
 	if e = save(tx, current); e != nil {
 		return e
 	}
-	for _, rec := range records {
-		if _, e = tx.Exec("INSERT INTO history(session,data) VALUES(?,?)", t.id, encoded(rec)); e != nil {
+	start := len(t.history)
+	t.indexRecords(records, start)
+	for n := range t.dirty {
+		rec := t.history[n]
+		if _, e = tx.Exec("UPDATE history SET data=? WHERE session=? AND seq=?", encoded(rec), t.id, rec.seq); e != nil {
+			return e
+		}
+	}
+	for n := range records {
+		rec := &records[n]
+		if e = tx.QueryRow("INSERT INTO history(session,data) VALUES(?,?) RETURNING seq", t.id, encoded(rec)).Scan(&rec.seq); e != nil {
 			return e
 		}
 	}
@@ -366,6 +384,11 @@ func (t *Turn) commit(i Info, records ...Record) error {
 	i.Title = current.Title
 	t.info = i
 	t.history = append(t.history, records...)
+	clear(t.dirty)
+	for _, ev := range t.changes {
+		t.send(ev)
+	}
+	t.changes = nil
 	return nil
 }
 func (t *Turn) emit(kind, text string) {
@@ -374,14 +397,7 @@ func (t *Turn) emit(kind, text string) {
 		usage := t.info.Usage
 		ev.Usage = &usage
 	}
-	select {
-	case t.events <- ev:
-	default:
-		select {
-		case t.events <- ev:
-		case <-t.ctx.Done():
-		}
-	}
+	t.send(ev)
 	switch kind {
 	case "input.accepted":
 		ev.Kind = "prompt"
@@ -390,6 +406,16 @@ func (t *Turn) emit(kind, text string) {
 		return
 	}
 	t.rt.registry.notify(t, t.info, ev)
+}
+func (t *Turn) send(ev Event) {
+	select {
+	case t.events <- ev:
+	default:
+		select {
+		case t.events <- ev:
+		case <-t.ctx.Done():
+		}
+	}
 }
 func (t *Turn) run() {
 	defer close(t.events)

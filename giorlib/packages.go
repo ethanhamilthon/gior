@@ -231,6 +231,8 @@ func (p *machine) service(c CallContext, op string, args []any) (out object) {
 		line := fmt.Sprintln(a[0])
 		c.Turn.state.out.WriteString(line)
 		c.Turn.emit("tool.output.delta", line)
+	case "context":
+		err = c.Turn.changeContext(name, a)
 	case "skill":
 		if v := c.Runtime.registry.skills[str(a[0])]; v != nil {
 			c.Turn.emit("skill.read", str(a[0]))

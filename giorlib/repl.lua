@@ -6,6 +6,7 @@ local function environment()
   env._G=env
   env.getmetatable=function(t) if type(t)=='table' then return getmetatable(t) end end
   env.skill=bind('skill','skill')
+  for _,name in ipairs{'drop','drop_images','recover'} do env[name]=bind('context',name) end
   function env.print(...)
     local parts={}
     for i=1,select('#',...) do
