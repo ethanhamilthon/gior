@@ -2,7 +2,6 @@
 package acp
 
 import (
-	"bufio"
 	"context"
 
 	"encoding/json"
@@ -31,9 +30,9 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 	var mu sync.Mutex
 	send := func(v object) error { mu.Lock(); defer mu.Unlock(); v["jsonrpc"] = "2.0"; return enc.Encode(v) }
 	o.Mode = "acp"
-	o.Module = g.Module{"emit": func(c g.CallContext, a []any) (any, error) {
-		return nil, send(object{"method": "session/update", "params": a[0]})
-	}}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	wire := client.NewWire(ctx, in, send, &o)
 	c, e := client.Open(ctx, o)
 	if e != nil {
 		return e
@@ -43,11 +42,9 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 	sessions := map[string]g.Info{}
 	active := map[string]*g.Turn{}
 	var state sync.Mutex
-	scan := bufio.NewScanner(in)
-	scan.Buffer(nil, 16<<20)
-	for scan.Scan() {
+	for line := range wire.Lines {
 		var req request
-		if json.Unmarshal(scan.Bytes(), &req) != nil || req.JSONRPC != "2.0" {
+		if json.Unmarshal(line, &req) != nil || req.JSONRPC != "2.0" {
 			if e = send(object{"id": nil, "error": object{"code": -32600, "message": "Invalid request"}}); e != nil {
 				return e
 			}
@@ -69,7 +66,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		}
 		switch req.Method {
 		case "initialize":
-			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.1.1"}}, nil)
+			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
 		case "session/new", "session/load":
 			cwd, err := filepath.EvalSymlinks(p.CWD)
 			if err != nil || cwd != c.Options.CWD {
@@ -81,7 +78,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					e = reply(nil, err)
 					break
 				}
-				sid = c.Draft()
+				sid = c.Info().ID
 				sessions[sid] = c.Info()
 				e = reply(object{"sessionId": sid}, nil)
 			} else {
@@ -124,13 +121,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				}
 			}
 			input.Text = text.String()
-			opts := g.TurnOptions{SessionID: i.ID, CWD: i.CWD, Input: input}
-			if i.ID == "" {
-				opts.DraftID = sid
-				opts.Model = i.Model
-				opts.Provider = i.Provider
-				opts.Effort = i.Effort
-			}
+			opts := g.TurnOptions{SessionID: i.ID, Input: input}
 			t, err := c.Turn(ctx, opts)
 			if err != nil {
 				e = reply(nil, err)
@@ -176,5 +167,5 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			return e
 		}
 	}
-	return scan.Err()
+	return wire.Err
 }
