@@ -44,7 +44,26 @@ func common(o Options) g.Module {
 				}
 				o.Track(c.Context, []any{"start", op, arg, o.CWD})
 			}
+			var path, before string
+			trackChange := false
+			if o.Mode == "acp" && c.Turn != nil && len(a) > 0 {
+				switch op {
+				case "write", "append", "edit", "remove":
+					if name, ok := a[0].(string); ok {
+						path = t.path(name)
+						if fi, err := os.Lstat(path); os.IsNotExist(err) || err == nil && fi.Mode().IsRegular() {
+							before, trackChange = SnapshotFile(path)
+						}
+					}
+				}
+			}
 			v, e := t.host(c.Context, append([]any{op}, a...))
+			if trackChange && e == nil {
+				if after, ok := SnapshotFile(path); ok && before != after {
+					data, _ := json.Marshal(map[string]string{"path": path, "oldText": before, "newText": after})
+					c.Publish("file.changed", string(data))
+				}
+			}
 			if o.Track != nil {
 				if e == nil && t.sent != "" {
 					o.Track(c.Context, []any{"image", t.sent})

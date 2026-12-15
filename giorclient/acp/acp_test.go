@@ -2,8 +2,11 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -70,4 +73,35 @@ end`}
 	if opts[0].(object)["currentValue"] != "beta/one" || opts[1].(object)["currentValue"] != "high" {
 		t.Fatal(opts)
 	}
+}
+func TestTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []struct{ Role string } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if req.Messages[len(req.Messages)-1].Role == "user" {
+			args, _ := json.Marshal(object{"code": `write('out','abc');append('out','d'); print('result')`})
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"id":"lua-1","function":{"name":"lua","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", args)
+		} else {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\n")
+		}
+	}))
+	defer srv.Close()
+	o := client.Options{Home: t.TempDir(), CWD: t.TempDir(), Provider: "fake", Model: "demo", Source: fmt.Sprintf(`require('gior').provider.create{name='fake',protocol='chat',url=%q,discover=false}`, srv.URL)}
+	p := start(t, o)
+	sid := p.call("session/new", object{"cwd": o.CWD})["sessionId"]
+	p.call("session/prompt", object{"sessionId": sid, "prompt": []object{{"type": "text", "text": "run"}}})
+	for _, u := range p.updates {
+		if u["sessionUpdate"] == "tool_call_update" {
+			parts := u["content"].([]any)
+			if len(parts) != 4 || parts[2].(object)["newText"] != "abcd" || u["rawOutput"] != "result\n" {
+				t.Fatal(u)
+			}
+			return
+		}
+	}
+	t.Fatal(p.updates)
 }

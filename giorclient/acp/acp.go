@@ -76,9 +76,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			}
 			return send(object{"id": req.ID, "result": value})
 		}
-		update := func(kind, text string) error {
-			return send(notification(sid, chunk(kind, text)))
-		}
+		stream := stream{emit: func(update object) error { return send(notification(sid, update)) }}
 		switch req.Method {
 		case "session/set_config_option":
 			if _, ok := sessions[sid]; !ok {
@@ -118,12 +116,8 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					break
 				}
 				sessions[sid] = s.Info
-				for _, rec := range s.Records {
-					if rec.Role == "user" {
-						update("user_message_chunk", rec.Text)
-					} else if rec.Role == "assistant" {
-						update("agent_message_chunk", rec.Text)
-					}
+				if err := stream.replay(s.Records); err != nil {
+					return err
 				}
 				e = reply(object{"configOptions": cat.options(s.Info)}, nil)
 			}
@@ -168,11 +162,11 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				reason := "end_turn"
 				var failure error
 				for ev := range t.Event() {
+					if err := stream.event(ev); err != nil {
+						failure = err
+						t.Stop()
+					}
 					switch ev.Kind {
-					case "text.delta":
-						update("agent_message_chunk", ev.Text)
-					case "reasoning.delta":
-						update("agent_thought_chunk", ev.Text)
 					case "error":
 						failure = errors.New(ev.Text)
 					case "turn.finished":

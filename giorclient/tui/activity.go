@@ -1,16 +1,15 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
+	"github.com/ethanhamilthon/gior/giorclient/client"
+
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -148,13 +147,13 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 					return nil, nil
 				}
 			}
-			if before, ok := snapshotFile(arg); ok {
+			if before, ok := client.SnapshotFile(arg); ok {
 				t.path, t.before = arg, before
 			}
 		}
 	case "finish":
 		if len(args) > 1 && args[1] == true && t.path != "" {
-			if after, ok := snapshotFile(t.path); ok {
+			if after, ok := client.SnapshotFile(t.path); ok {
 				minus, plus := lineChanges(ctx, t.before, after)
 				p.removed += minus
 				p.added += plus
@@ -166,28 +165,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 	}
 	t.latest.Store(&p)
 	return nil, nil
-}
-
-// Never read a device or an unbounded file for display statistics.
-func snapshotFile(path string) (string, bool) {
-	const limit = 4 << 20
-	fi, err := os.Stat(path)
-	if err != nil {
-		return "", os.IsNotExist(err)
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > limit {
-		return "", false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(b) > limit || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
-		return "", false
-	}
-	return string(b), true
 }
 
 // Myers distance needs only the current frontier to count inserted/deleted lines.
