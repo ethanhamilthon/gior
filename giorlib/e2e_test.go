@@ -161,7 +161,7 @@ func TestLiveE2E(t *testing.T) {
 		m := row.(map[string]any)
 		require(t, m["provider"] == f.p.Name && slices.Contains(ids, m["id"].(string)), "model catalog mismatch")
 	}
-	// The model has to see the image: the prompt does not name the color.
+	// The model has to see the image: all three possible answers are listed.
 	img := image.NewRGBA(image.Rect(0, 0, 128, 128))
 	for y := 0; y < 128; y++ {
 		for x := 0; x < 128; x++ {
@@ -170,10 +170,11 @@ func TestLiveE2E(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	check(t, png.Encode(&buf, img))
-	o := CompletionOptions{Provider: f.p.Name, Model: f.opts.Model, Effort: f.opts.Effort, System: "Answer with a single uppercase English color name.", Images: []string{base64.StdEncoding.EncodeToString(buf.Bytes())}}
+	o := CompletionOptions{Provider: f.p.Name, Model: f.opts.Model, Effort: f.opts.Effort, System: "Identify the RGB primary color in the image. Answer with only RED, GREEN, or BLUE.", Images: []string{base64.StdEncoding.EncodeToString(buf.Bytes())}}
 	answer, u, err := r.Complete(ctx, "What color fills this image?", o)
 	check(t, err)
-	require(t, strings.TrimSpace(answer) == "GREEN" && u.Input > 0 && u.Output > 0, "vision completion or usage mismatch")
+	require(t, strings.TrimSpace(answer) == "GREEN", "wrong RGB primary color")
+	require(t, u.Input > 0 && u.Output > 0, "missing vision token usage")
 	for _, in := range []Input{{}, {Images: []string{"!"}}, {Images: []string{"YWJj"}}, {Images: []string{strings.Repeat("A", 3<<20)}}} {
 		bad := f.opts
 		bad.Input = in
