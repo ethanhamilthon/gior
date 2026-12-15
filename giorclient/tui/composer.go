@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -19,9 +20,27 @@ func (m *ui) isCommand(text string) bool {
 	return false
 }
 
+func (e editor) slashToken() string {
+	i := strings.LastIndexByte(e.left, '/')
+	if i < 0 {
+		return ""
+	}
+	if i > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(e.left[:i])
+		if !unicode.IsSpace(prev) {
+			return ""
+		}
+	}
+	s := e.left[i:]
+	if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		return ""
+	}
+	return s
+}
+
 func (m *ui) slash() *picker {
-	s := m.input.raw()
-	if !strings.HasPrefix(s, "/") || strings.Contains(s[1:], "/") || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+	s := m.input.slashToken()
+	if s == "" {
 		return nil
 	}
 	p := &picker{title: "Commands", command: "/"}
@@ -41,10 +60,10 @@ func (p *picker) move(delta int) {
 		p.index = (p.index + delta + n) % n
 	}
 }
-func (m *ui) complete(k key) bool {
+func (m *ui) complete(k key) (string, bool) {
 	p := m.slash()
 	if p == nil {
-		return false
+		return "", false
 	}
 	switch k.name {
 	case "up", "down":
@@ -55,27 +74,25 @@ func (m *ui) complete(k key) bool {
 		p.move(d)
 		m.selected = p.index
 	case "tab":
-		return true
+		return "", true
 	case "esc":
-		m.input.Reset()
+		m.input.left = strings.TrimSuffix(m.input.left, m.input.slashToken())
 		m.selected = 0
 	case "enter":
-		m.input.SetValue(p.matches[p.index].label)
 		m.selected = 0
-		return false
+		return p.matches[p.index].label, false
 	default:
 		m.selected = 0
-		return false
+		return "", false
 	}
-	return true
+	return "", true
 }
 
 type editor struct{ left, right string }
 
-func (e editor) raw() string        { return e.left + e.right }
-func (e editor) Value() string      { return e.raw() }
-func (e *editor) Reset()            { *e = editor{} }
-func (e *editor) SetValue(s string) { e.Reset(); e.InsertString(s) }
+func (e editor) raw() string { return e.left + e.right }
+func (e *editor) Reset()     { *e = editor{} }
+
 func (e *editor) InsertString(s string) {
 	s = clean(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"))
 	e.left += quoteLiteral.Replace(s)

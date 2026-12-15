@@ -17,6 +17,7 @@ The installer downloads the latest release, checks its SHA-256 and installs to `
 
 Start `gior` in your project. Use `/connect` to enter the provider name, protocol (`chat`, `responses`, `messages`), API base URL and key. Then choose `/model`. Credentials are stored locally, not encrypted. Use `/effort` to choose `none`, `low`, `medium`, `high`, `xhigh` or `max` as supported by the provider.
 
+- Type `/` at the start or after whitespace to run a command at the cursor. The surrounding draft stays in place while you answer prompts or choose options.
 - `/new` inherits the current settings. Sessions are saved on the first prompt, not when opening the UI. `/resume` shows this directory's sessions.
 - On startup defaults come from the latest session here, then the latest anywhere, then the first available model. Model requests never use a cache.
 - Press Enter during a turn to queue steering. Edit the input to withdraw it before the turn takes it. Escape or `/stop` stops it. `/reload` reloads idle packages. `/quit` exits.

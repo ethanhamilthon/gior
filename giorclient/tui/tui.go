@@ -212,10 +212,7 @@ func (m *ui) update(msg any) any {
 		if m.loading || m.a == nil {
 			return nil
 		}
-		if v.name == "esc" && m.busy {
-			m.stop()
-			return nil
-		}
+
 		if v.Paste && m.pick == nil {
 			m.input.InsertString(v.text)
 			return nil
@@ -223,7 +220,12 @@ func (m *ui) update(msg any) any {
 		if m.pick != nil {
 			return m.selection(v)
 		}
-		if m.complete(v) {
+		completion, handled := m.complete(v)
+		if handled {
+			return nil
+		}
+		if v.name == "esc" && m.busy {
+			m.stop()
 			return nil
 		}
 		switch v.name {
@@ -283,6 +285,9 @@ func (m *ui) update(msg any) any {
 		case "enter":
 			raw := m.input.raw()
 			text := strings.TrimSpace(raw)
+			if completion != "" {
+				text = completion
+			}
 			if text == "" {
 				return nil
 			}
@@ -305,7 +310,9 @@ func (m *ui) update(msg any) any {
 			}
 			m.cursor = len(m.history)
 			m.draft = ""
-			if !steer {
+			if completion != "" {
+				m.input.left = strings.TrimSuffix(m.input.left, m.input.slashToken())
+			} else if !steer {
 				m.input.Reset()
 			}
 			return cmd

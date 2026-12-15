@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestQueuedInteraction(t *testing.T) {
@@ -58,5 +60,67 @@ func TestRepaintIncludesInputPadding(t *testing.T) {
 	m.repaintInput = true
 	if got := strings.Count(d.draw(&m, ""), fieldBG); got != 3 {
 		t.Fatalf("repainted %d field rows, want both padding rows and editor", got)
+	}
+}
+func TestInlineCommandDraft(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	m := ui{ctx: ctx, requests: make(chan *interaction), width: 80, height: 20}
+	o := client.Options{Mode: "tui", Home: t.TempDir(), CWD: t.TempDir(), Module: m.module()}
+	a, err := client.Open(ctx, o)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	defer a.Close()
+	defer cancel()
+	m.a = a
+	if err = a.Select(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	draft := editor{left: "До\n", right: "после"}
+	m.input = draft
+	m.input.InsertString("/conn")
+	result := m.update(key{name: "enter"})
+	wait, ok := result.(func() any)
+	if !ok {
+		t.Fatalf("expected command, got %v", result)
+	}
+	next := func(op string) {
+		t.Helper()
+		select {
+		case q := <-m.requests:
+			m.receive(q)
+			m.nextRequest()
+			if q.op != op {
+				t.Fatalf("got %s, want %s", q.op, op)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	next("ask")
+	m.update(key{text: "example"})
+	m.update(key{name: "enter"})
+	next("pick")
+	m.update(key{name: "esc"})
+	if done := wait().(finished); done.err != nil {
+		t.Fatal(done.err)
+	} else {
+		m.update(done)
+	}
+	if m.input != draft || m.active != nil || m.pick != nil {
+		t.Fatalf("draft: %+v", m.input)
+	}
+	m.input.InsertString("src/main.go")
+	if m.slash() != nil {
+		t.Fatal("path activated commands")
+	}
+	m.input.InsertString(" /eff")
+	if m.slash() == nil {
+		t.Fatal("no inline menu")
+	}
+	m.update(key{name: "esc"})
+	if m.input.left != draft.left+"src/main.go " || m.input.right != draft.right {
+		t.Fatal(m.input)
 	}
 }
