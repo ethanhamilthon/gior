@@ -10,8 +10,8 @@ local topics={
     glob='glob(pattern) -> sorted working-directory relative file paths. *, ?, classes and **. Skips .git and symlinks.',
     append='append(path,data) creates parents and appends bytes without a newline.',
     remove='remove(path) deletes one file, symlink or empty directory. No wildcard expansion.',
-    encode_json='encode_json(value) -> JSON text. {} is an object; decode_json("[]") makes an empty array.',
-    decode_json='decode_json(text) -> Lua value. JSON null is decode_json("null"), not nil.',
+    json_encode='json_encode(value) -> JSON text. {} is an object; json_decode("[]") makes an empty array.',
+    json_decode='json_decode(text) -> Lua value. JSON null is json_decode("null"), not nil.',
     grep='grep(pattern,{path=".",glob="*",limit=200,ignore_case=false,context=0,before=n,after=n,files_only=false}) -> path:line:text or unique path array. Go regexp. path/glob accept lists; slash patterns relative to each root. before/after override context. Limit counts matches or files.',
     sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds; returns partial output with timeout=true and code=124. No stdin.',
     view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
@@ -25,3 +25,10 @@ for name,desc in pairs(topics) do
 end
 table.sort(descriptions)
 g.instruction('tools',table.concat(descriptions,'\n'))
+require('commands.connect')
+require('commands.model')
+require('commands.effort')
+if #g.session.list({all=true})==0 then
+  local first=g.models()[1]
+  client.defaults(first and first.provider,first and first.id)
+end

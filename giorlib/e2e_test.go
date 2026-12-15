@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"image"
 	"image/color"
 	"image/png"
@@ -182,7 +183,7 @@ func TestLiveE2E(t *testing.T) {
 	rows, err := r.Sessions(ctx)
 	check(t, err)
 	require(t, len(rows) == 0, "completion or rejected input created a session")
-	data, err := decodeJSON(`{"items":[true,"abc",42]}`)
+	data, err := jsonvalue.Decode(`{"items":[true,"abc",42]}`)
 	check(t, err)
 	check(t, r.setData(ctx, "persist", data))
 	opts := TurnOptions{SessionID: r.Draft(f.opts)}

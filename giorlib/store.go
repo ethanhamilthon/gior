@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	_ "github.com/mattn/go-sqlite3"
 	"net/url"
 	"os"
@@ -175,7 +176,7 @@ func (r *Runtime) data(ctx context.Context, key string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return decodeJSON(raw)
+	return jsonvalue.Decode(raw)
 }
 func (r *Runtime) keys(ctx context.Context) ([]string, error) {
 	return query[string](ctx, r.db, "SELECT json_quote(key) FROM data ORDER BY key")

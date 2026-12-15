@@ -1,15 +1,13 @@
-package giorlib
+package jsonvalue
 
 import (
 	"encoding/json"
 	"errors"
 	"io"
 	"strings"
-
-	"github.com/ethanhamilthon/gior/giorlib/internal/lua"
 )
 
-func decodeJSON(text string) (any, error) {
+func Decode(text string) (any, error) {
 	d := json.NewDecoder(strings.NewReader(text))
 	d.UseNumber()
 	var v any
@@ -26,7 +24,7 @@ func decodeJSON(text string) (any, error) {
 func jsonValue(v any, depth int) (any, error) {
 	switch x := v.(type) {
 	case nil:
-		return lua.Null{}, nil
+		return Null{}, nil
 	case json.Number:
 		if !strings.ContainsAny(string(x), ".eE") {
 			return x.Int64()
@@ -57,3 +55,8 @@ func jsonValue(v any, depth int) (any, error) {
 	}
 	return v, nil
 }
+
+// Null preserves JSON null in tables, where Lua nil would delete the key.
+type Null struct{}
+
+func (Null) MarshalJSON() ([]byte, error) { return []byte("null"), nil }

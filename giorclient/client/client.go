@@ -2,19 +2,19 @@ package client
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"fmt"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 )
 
-//go:embed init.lua
-var startup []byte
+//go:embed init.lua commands/*.lua
+var startup embed.FS
 
 type Options struct {
 	Home, CWD, ID, Provider, Model, Effort, Mode string
@@ -33,7 +33,8 @@ type Client struct {
 	mu         sync.Mutex
 	info       g.Info
 	turn       *g.Turn
-	tags       map[string]string
+	trust      any
+	defaults   g.Info
 }
 
 func names(dir string) ([]string, error) {
@@ -52,23 +53,27 @@ func names(dir string) ([]string, error) {
 	}
 	return out, e
 }
-func load(root, name string) (g.Package, error) {
-	p := g.Package{Name: name, Files: map[string][]byte{}}
-	dir := os.DirFS(filepath.Join(root, name))
-	e := fs.WalkDir(dir, ".", func(path string, d fs.DirEntry, e error) error {
+func modules(dir fs.FS) (map[string]string, error) {
+	out := map[string]string{}
+	err := fs.WalkDir(dir, ".", func(path string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
-		if d.Type().IsRegular() {
-			b, err := fs.ReadFile(dir, path)
-			if err != nil {
-				return err
-			}
-			p.Files[path] = b
+		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".lua") {
+			return nil
 		}
+		b, err := fs.ReadFile(dir, path)
+		if err != nil {
+			return err
+		}
+		k := strings.ReplaceAll(strings.TrimSuffix(strings.TrimSuffix(path, ".lua"), "/init"), "/", ".")
+		if _, ok := out[k]; ok {
+			return fmt.Errorf("duplicate module %q", k)
+		}
+		out[k] = string(b)
 		return nil
 	})
-	return p, e
+	return out, err
 }
 func Open(ctx context.Context, o Options) (*Client, error) {
 	var e error
@@ -97,107 +102,109 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
-	r, e := g.Open(g.Options{Database: filepath.Join(o.Home, "main.db"), Diagnostic: func(e error) { fmt.Fprintln(os.Stderr, e) }})
+	c := &Client{Options: o}
+	mod := common(o)
+	for k, v := range o.Module {
+		mod[k] = v
+	}
+	mod["set_trust"] = func(cc g.CallContext, a []any) (any, error) {
+		if cc.Package != "__builtin-tui" {
+			return nil, fmt.Errorf("reserved callback")
+		}
+		c.trust = a[0]
+		return nil, nil
+	}
+	mod["defaults"] = func(cc g.CallContext, a []any) (any, error) {
+		if cc.Package != "__builtin-client" {
+			return nil, fmt.Errorf("reserved callback")
+		}
+		c.defaults.Provider, _ = a[0].(string)
+		c.defaults.Model, _ = a[1].(string)
+		return nil, nil
+	}
+	r, e := g.Open(g.Options{Client: mod, Database: filepath.Join(o.Home, "main.db"), Diagnostic: func(e error) { fmt.Fprintln(os.Stderr, e) }})
 	if e != nil {
 		return nil, e
 	}
-	c := &Client{Runtime: r, Options: o}
-	if e = c.reload(ctx, true); e != nil {
+	c.Runtime = r
+	if e = c.load(ctx, nil); e != nil {
 		r.Close()
 		return nil, e
 	}
 	return c, nil
 }
-func (c *Client) trustKey() string { return "trust:" + c.Options.CWD }
 func (c *Client) Trust(ctx context.Context, yes bool) error {
-	if e := c.SetData(ctx, c.trustKey(), yes); e != nil {
+	if e := c.Unload(); e != nil {
 		return e
 	}
-	return c.reload(ctx, false)
+	return c.load(ctx, &yes)
 }
-func (c *Client) Reload(ctx context.Context) error { return c.reload(ctx, false) }
-func (c *Client) Plugins() []string                { return c.names }
-func (c *Client) reload(ctx context.Context, initial bool) error {
+func (c *Client) Reload(ctx context.Context) error {
+	if e := c.Unload(); e != nil {
+		return e
+	}
+	return c.load(ctx, nil)
+}
+func (c *Client) Plugins() []string { return slices.Clone(c.names) }
+func (c *Client) load(ctx context.Context, decision *bool) error {
 	o := c.Options
-	mode := o.Mode
-	tags := map[string]string{}
-	mod := maps.Clone(o.Module)
-	if mod == nil {
-		mod = g.Module{}
+	c.names = nil
+	c.NeedsTrust = false
+	builtin, e := modules(startup)
+	if e != nil {
+		return e
 	}
-	if mode == "tui" {
-		mod["tag"] = func(cc g.CallContext, a []any) (any, error) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			tags[a[0].(string)] = a[1].(string)
-			return nil, nil
+	if e = c.Load(ctx, "__builtin-client", builtin); e != nil {
+		return e
+	}
+	source := o.Source
+	if o.Mode == "tui" {
+		source += fmt.Sprintf("\nlocal data=require('gior').data;local k=%q\n", "trust:"+o.CWD)
+		if decision != nil {
+			source += fmt.Sprintf("data.update(k,%t)\n", *decision)
 		}
+		source += "require('client').set_trust(data.get(k))"
 	}
-	opts := g.ReloadOptions{Modules: map[string]g.Module{"client": common(o), mode: mod}, Packages: []g.Package{{Name: "client", Files: map[string][]byte{"init.lua": startup}}, {Name: mode, Files: map[string][]byte{"init.lua": []byte(o.Source)}}}}
-	var plugins []string
-	if !o.NoPlugins {
-		global, local := filepath.Join(o.Home, "plugins"), filepath.Join(o.CWD, ".gior", "plugins")
-		gs, e := names(global)
+	if e = c.Load(ctx, "__builtin-"+o.Mode, map[string]string{"init": source}); e != nil {
+		return e
+	}
+	if o.NoPlugins {
+		return nil
+	}
+	global, local := filepath.Join(o.Home, "plugins"), filepath.Join(o.CWD, ".gior", "plugins")
+	for idx, root := range []string{global, local} {
+		if idx == 1 && global == local {
+			continue
+		}
+		ns, e := names(root)
 		if e != nil {
 			return e
 		}
-		ls, e := names(local)
-		if e != nil {
-			return e
+		prefix := "plugin-"
+		if idx == 1 {
+			prefix = "local-"
+			c.Local = ns
+			if o.Mode == "tui" && c.trust != true {
+				c.NeedsTrust = len(ns) > 0 && c.trust == nil
+				continue
+			}
 		}
-		if global == local {
-			ls = nil
-		}
-		c.Local = ls
-		c.NeedsTrust = false
-		if mode == "tui" && len(ls) > 0 {
-			v, err := c.Data(ctx, c.trustKey())
+		for _, name := range ns {
+			files, err := modules(os.DirFS(filepath.Join(root, name)))
+			if err == nil {
+				err = c.Load(ctx, prefix+name, files)
+			}
 			if err != nil {
-				return err
-			}
-			c.NeedsTrust = v == nil
-			if v != true {
-				ls = nil
-			}
-		}
-		for idx, root := range []string{global, local} {
-			ns := gs
-			if idx == 1 {
-				ns = ls
-			}
-			for _, name := range ns {
-				if idx == 0 && slices.Contains(ls, name) {
-					continue
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
-				p, e := load(root, name)
-				if e != nil {
-					return e
-				}
-				p.Name = "plugin/" + name
-				plugins = append(plugins, name)
-				opts.Packages = append(opts.Packages, p)
+				fmt.Fprintln(os.Stderr, err)
+				continue
 			}
-
+			c.names = append(c.names, prefix+name)
 		}
 	}
-	var e error
-	if initial {
-		e = c.Runtime.Initialize(ctx, opts)
-	} else {
-		e = c.Runtime.Reload(ctx, opts)
-	}
-	if e == nil {
-		c.mu.Lock()
-		c.tags = tags
-		c.names = plugins
-		c.mu.Unlock()
-	}
-	return e
-}
-func (c *Client) Mentions(ctx context.Context) (map[string]string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return maps.Clone(c.tags), nil
+	return nil
 }
 func (c *Client) LocalSessions(ctx context.Context) ([]g.Info, error) {
 	rows, e := c.Sessions(ctx)
@@ -239,17 +246,17 @@ func (c *Client) Select(ctx context.Context, o Options) error {
 				i.Effort = prev.Effort
 			}
 		} else {
-			models, _, e := c.Models(ctx, "")
-			if e != nil {
-				return e
+			i.Provider = c.defaults.Provider
+			if i.Model == "" {
+				i.Model = c.defaults.Model
 			}
-			if len(models) > 0 {
-				m := models[0].(map[string]any)
-				i.Provider = m["provider"].(string)
-				i.Model = m["id"].(string)
+			if i.Effort == "" {
 				i.Effort = "none"
 			}
 		}
+	}
+	if i.ID == "" {
+		i.ID = c.Draft(i)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -258,43 +265,9 @@ func (c *Client) Select(ctx context.Context, o Options) error {
 	return nil
 }
 func (c *Client) Info() g.Info { c.mu.Lock(); defer c.mu.Unlock(); return c.info }
-func (c *Client) Change(ctx context.Context, s g.Settings) error {
-	if s.Effort != "" && !slices.Contains([]string{"none", "low", "medium", "high", "xhigh", "max"}, s.Effort) {
-		return fmt.Errorf("invalid effort")
-	}
-	i := c.Info()
-	if i.ID != "" {
-		if e := c.Update(ctx, i.ID, s); e != nil {
-			return e
-		}
-	}
-	if s.Provider != "" && s.Provider != i.Provider {
-		i.Provider = s.Provider
-		i.Model = ""
-		i.Effort = ""
-	}
-	if s.Model != "" {
-		i.Model = s.Model
-	}
-	if s.Title != "" {
-		i.Title = s.Title
-	}
-	if s.Effort != "" {
-		i.Effort = s.Effort
-	}
-	c.mu.Lock()
-	c.info = i
-	c.mu.Unlock()
-	return nil
-}
 func (c *Client) Prompt(ctx context.Context, in g.Input) (*g.Turn, error) {
 	i := c.Info()
-	o := g.TurnOptions{CWD: i.CWD, SessionID: i.ID, Input: in}
-	if i.ID == "" {
-		o.Model = i.Model
-		o.Provider = i.Provider
-		o.Effort = i.Effort
-	}
+	o := g.TurnOptions{SessionID: i.ID, Input: in}
 	t, e := c.Turn(ctx, o)
 	if e == nil {
 		c.mu.Lock()

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	g "github.com/ethanhamilthon/gior/giorlib"
+	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"io"
 	"os"
 	"os/exec"
@@ -31,13 +32,13 @@ func common(o Options) g.Module {
 	m := g.Module{"excluded": func(c g.CallContext, a []any) (any, error) {
 		return slices.Contains(o.ExcludeBuiltins, a[0].(string)), nil
 	}}
-	for _, op := range strings.Fields("read write edit append remove ls glob grep sh send_image encode_json decode_json") {
+	for _, op := range strings.Fields("read write edit append remove ls glob grep sh send_image json_encode json_decode") {
 		m[op] = func(c g.CallContext, a []any) (any, error) {
 			t := tools{cwd: o.CWD, turn: c.Turn}
 			if o.Track != nil {
 				arg := ""
 				if len(a) > 0 {
-					if op != "encode_json" && op != "decode_json" {
+					if op != "json_encode" && op != "json_decode" {
 						arg, _ = a[0].(string)
 					}
 				}
@@ -66,7 +67,7 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	if op == "ls" && len(a) == 1 {
 		a = append(a, ".")
 	}
-	if op == "encode_json" {
+	if op == "json_encode" {
 		data, err := json.Marshal(a[1])
 		return string(data), err
 	}
@@ -74,8 +75,8 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s expects a string", op)
 	}
-	if op == "decode_json" {
-		return g.DecodeJSON(s)
+	if op == "json_decode" {
+		return jsonvalue.Decode(s)
 	}
 	path := t.path(s)
 	switch op {

@@ -18,15 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"runtime/cgo"
 	"unsafe"
 )
 
-// Null preserves JSON null in tables, where Lua nil would delete the key.
-type Null struct{}
-
-func (Null) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
-
+type Null = jsonvalue.Null
 type Host func(context.Context, []any) (any, error)
 type VM struct {
 	l      *C.lua_State
