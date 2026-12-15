@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,7 +89,7 @@ assert(decode_json(encode_json('private'))=='private')`})
 	m.input.InsertMention("skill", "/docs/my skill.md")
 	m.update(key{name: "enter"})
 	m.update(key{name: "enter"})
-	if m.input.Value() != `adjust @"/docs/my skill.md"` || !strings.Contains(ansi.Strip(promptText(m)), " sec · thinking...") || len(m.history) != 2 {
+	if m.input.Value() != `adjust @"/docs/my skill.md"` || !strings.Contains(ansi.Strip(promptText(m)), " · thinking...") || len(m.history) != 2 {
 		t.Fatal(m.input, m.history, promptText(m))
 	}
 	close(release)
@@ -149,19 +150,31 @@ func TestTurnChanges(t *testing.T) {
 	}
 }
 
+func TestFormatElapsed(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		0: "0 ms", 42 * time.Millisecond: "42 ms", time.Second - 1: "999 ms", time.Second: "1 sec", 2*time.Second - 1: "1 sec", 2 * time.Second: "2 sec",
+	} {
+		if got := formatElapsed(d); got != want {
+			t.Errorf("formatElapsed(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+var milliseconds = regexp.MustCompile(`\b[0-9]{1,3} ms\b`)
+
 func TestStatus(t *testing.T) {
 	m := ui{width: 80, height: 24, tracker: new(tracker)}
 	check := func(want string) {
 		t.Helper()
-		if s := ansi.Strip(promptText(&m)); !strings.Contains(s, want) {
+		if s := milliseconds.ReplaceAllString(ansi.Strip(promptText(&m)), "N ms"); !strings.Contains(s, want) {
 			t.Fatal(s)
 		}
 	}
 	m.event(g.Event{Kind: "turn.started"})
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	m.event(g.Event{Kind: "text.delta", Text: "First"})
 	m.event(g.Event{Kind: "text.delta", Text: strings.Repeat("я", 512)})
-	check("writing... 0 sec · 1.0 KB")
+	check("writing... N ms · 1.0 KB")
 	m.event(g.Event{Kind: "tool.streaming"})
 	m.phaseStarted = time.Now().Add(-5 * time.Second)
 	m.event(g.Event{Kind: "tool.started"})
@@ -170,7 +183,7 @@ func TestStatus(t *testing.T) {
 	m.tracker.info(t.Context(), []any{"finish", true})
 	check("programming... 5 sec")
 	m.tracker.info(t.Context(), []any{"start", "sh", "go test ./...", "."})
-	check("sh: go test ./... 0 sec")
+	check("sh: go test ./... N ms")
 	m.tracker.info(t.Context(), []any{"finish", false})
 	check("programming... 5 sec")
 	for _, kind := range []string{"input.accepted", "input.rejected"} {
@@ -206,7 +219,7 @@ func TestReasoningStatus(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		lines, _ := m.layout()
-		if !strings.HasSuffix(ansi.Strip(lines[0]), " · "+want) {
+		if !strings.HasSuffix(milliseconds.ReplaceAllString(ansi.Strip(lines[0]), "N ms"), " · "+want) {
 			t.Fatalf("%q", lines[0])
 		}
 	}
@@ -214,23 +227,23 @@ func TestReasoningStatus(t *testing.T) {
 	send("reasoning.delta", "private\n")
 	send("reasoning.delta", "\t pre\x07")
 	send("reasoning.delta", "view")
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	m.steering = "update"
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	m.steering = ""
 	send("text.delta", "answer")
-	check("writing... 0 sec · 0.0 KB")
+	check("writing... N ms · 0.0 KB")
 	send("reasoning.delta", "private")
 	send("tool.started", "secret")
-	check("programming... 0 sec")
+	check("programming... N ms")
 	send("tool.finished", "")
 	send("step.finished", "")
 	send("step.started", "")
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	send("reasoning.delta", "more")
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	send("error", "test")
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 	send("reasoning.delta", "private")
 	send("turn.finished", "cancelled")
 	if m.last != "answer" {
@@ -238,7 +251,7 @@ func TestReasoningStatus(t *testing.T) {
 	}
 	m.tracker.latest.Store(&progress{})
 	send("turn.started", "")
-	check("thinking... 0 sec")
+	check("thinking... N ms")
 }
 
 func TestShellResize(t *testing.T) {
@@ -248,7 +261,7 @@ func TestShellResize(t *testing.T) {
 	for m.width = 2; m.width <= 100; m.width++ {
 		lines, _ := m.layout()
 		s := ansi.Strip(lines[0])
-		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "sh: ") || !strings.HasSuffix(s, "… 0 sec"))) {
+		if ansi.StringWidth(s) >= m.width || (m.width >= 35 && (!strings.Contains(s, "sh: ") || !strings.HasSuffix(milliseconds.ReplaceAllString(s, "N ms"), "… N ms"))) {
 			t.Fatalf("%d: %q", m.width, s)
 		}
 	}

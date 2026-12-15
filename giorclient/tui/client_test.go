@@ -320,15 +320,15 @@ func TestActivityFooter(t *testing.T) {
 			t.Fatal(kind)
 		}
 	}
-	if !strings.Contains(promptText(&m), " sec") {
+	if !milliseconds.MatchString(promptText(&m)) {
 		t.Fatal("missing activity")
 	}
 	out := m.event(g.Event{Kind: "text.delta", Text: "answer"})
 	out += m.event(g.Event{Kind: "turn.finished", Text: "completed"})
-	if s := ansi.Strip(out); !strings.HasPrefix(s, "answer\n") || !strings.Contains(s, " sec") {
+	if s := ansi.Strip(out); !strings.HasPrefix(s, "answer\n") || !milliseconds.MatchString(s) {
 		t.Fatalf("%q", out)
 	}
-	if strings.Contains(promptText(&m), " sec") {
+	if milliseconds.MatchString(promptText(&m)) {
 		t.Fatal("stale activity")
 	}
 }

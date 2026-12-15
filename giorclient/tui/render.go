@@ -194,8 +194,14 @@ func activity(elapsed time.Duration) string {
 	frames := [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
 	return timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
+func formatElapsed(d time.Duration) string {
+	if d < time.Second {
+		return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
+	}
+	return strconv.FormatInt(int64(d/time.Second), 10) + " sec"
+}
 func timer(symbol string, elapsed time.Duration) string {
-	return fmt.Sprintf("%s%s \x1b[1m%d sec%s", accent, symbol, elapsed/time.Second, reset)
+	return fmt.Sprintf("%s%s \x1b[1m%s%s", accent, symbol, formatElapsed(elapsed), reset)
 }
 func footer(info g.Info, w int) string {
 	model := flat(info.Model)
@@ -260,17 +266,17 @@ func (m *ui) beginPhase(p phase) {
 }
 func (m *ui) phaseStatus(p progress, width int) string {
 	if !p.shellStarted.IsZero() {
-		suffix := fmt.Sprintf(" %d sec", time.Since(p.shellStarted)/time.Second)
+		suffix := " " + formatElapsed(time.Since(p.shellStarted))
 		return ansi.Truncate("sh: "+p.command, max(0, width-len(suffix)), "…") + suffix
 	}
-	elapsed := time.Since(m.phaseStarted) / time.Second
+	elapsed := formatElapsed(time.Since(m.phaseStarted))
 	switch m.phase {
 	case programming:
-		return fmt.Sprintf("programming... %d sec", elapsed)
+		return fmt.Sprintf("programming... %s", elapsed)
 	case writingText:
-		return fmt.Sprintf("writing... %d sec · %.1f KB", elapsed, float64(m.written)/1024)
+		return fmt.Sprintf("writing... %s · %.1f KB", elapsed, float64(m.written)/1024)
 	default:
-		return fmt.Sprintf("thinking... %d sec", elapsed)
+		return fmt.Sprintf("thinking... %s", elapsed)
 	}
 }
 
