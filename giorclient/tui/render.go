@@ -466,7 +466,7 @@ func (d *display) draw(m *ui, text string) string {
 		prev := bottom + i - prevBottom
 		// Scrolling the transcript can leave stale cells even when the
 		// empty input matches the cached row from the previous frame.
-		if resize || prev < 0 || line != d.lines[prev] || (repaintInput && i == m.cursorRow) {
+		if resize || prev < 0 || line != d.lines[prev] || (repaintInput && strings.HasPrefix(line, fieldBG)) {
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K%s", top+i, line)
 		}
 	}

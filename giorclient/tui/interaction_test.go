@@ -51,3 +51,12 @@ func TestQueuedInteraction(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestRepaintIncludesInputPadding(t *testing.T) {
+	m := ui{width: 60, height: 16}
+	var d display
+	d.draw(&m, "")
+	m.repaintInput = true
+	if got := strings.Count(d.draw(&m, ""), fieldBG); got != 3 {
+		t.Fatalf("repainted %d field rows, want both padding rows and editor", got)
+	}
+}
