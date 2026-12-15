@@ -43,3 +43,4 @@ require('skills.acp')
 g.fn('skill',client.read_skill)
 g.instruction('skills',client.skills_instruction)
 g.instruction('mode','You are running in '..client.mode()..' mode. Use print(skill(name)) to read instructions.')
+return {models=require('commands.catalog'),efforts=require('commands.effort')}

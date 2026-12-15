@@ -6,3 +6,4 @@ g.command(function()
   g.session.update{effort=options[i]}
   client.render('Reasoning effort set to **'..options[i]..'**')
 end,{ns='__builtin',name='effort',desc='Reasoning effort'})
+return options

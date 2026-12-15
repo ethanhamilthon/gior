@@ -20,8 +20,8 @@ type request struct {
 	ID      json.RawMessage
 	Method  string
 	Params  struct {
-		SessionID, CWD string
-		Prompt         []struct{ Type, Text, Data string }
+		SessionID, CWD, ConfigID, Value string
+		Prompt                          []struct{ Type, Text, Data string }
 	}
 }
 
@@ -32,13 +32,28 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 	o.Mode = "acp"
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var cat catalog
+	o.Module = g.Module{}
+	cat.bind(o.Module)
+	for _, k := range []string{"pick", "ask", "append_input"} {
+		o.Module[k] = func(g.CallContext, []any) (any, error) { return nil, nil }
+	}
+	o.Module["render"] = func(cc g.CallContext, a []any) (any, error) {
+		if cc.Session == nil || len(a) == 0 {
+			return nil, nil
+		}
+		return nil, send(notification(cc.Session.ID, chunk("agent_message_chunk", str(a[0]))))
+	}
 	wire := client.NewWire(ctx, in, send, &o)
 	c, e := client.Open(ctx, o)
 	if e != nil {
 		return e
 	}
 	var wg sync.WaitGroup
-	defer func() { c.Close(); wg.Wait() }()
+	defer func() { cancel(); wg.Wait(); c.Close() }()
+	if err := cat.load(ctx, c); err != nil {
+		return err
+	}
 	sessions := map[string]g.Info{}
 	active := map[string]*g.Turn{}
 	var state sync.Mutex
@@ -62,9 +77,22 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			return send(object{"id": req.ID, "result": value})
 		}
 		update := func(kind, text string) error {
-			return send(object{"method": "session/update", "params": object{"sessionId": sid, "update": object{"sessionUpdate": kind, "content": object{"type": "text", "text": text}}}})
+			return send(notification(sid, chunk(kind, text)))
 		}
 		switch req.Method {
+		case "session/set_config_option":
+			if _, ok := sessions[sid]; !ok {
+				e = reply(nil, errors.New("unknown session"))
+			} else {
+				snapshot, err := c.Get(ctx, sid)
+				if err == nil {
+					err = cat.set(snapshot.Info, p.ConfigID, p.Value)
+				}
+				if err == nil {
+					snapshot, err = c.Get(ctx, sid)
+				}
+				e = reply(object{"configOptions": cat.options(snapshot.Info)}, err)
+			}
 		case "initialize":
 			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
 		case "session/new", "session/load":
@@ -74,13 +102,15 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				break
 			}
 			if req.Method == "session/new" {
-				if err = c.Select(ctx, o); err != nil {
+				newOpts := o
+				newOpts.ID = ""
+				if err = c.Select(ctx, newOpts); err != nil {
 					e = reply(nil, err)
 					break
 				}
 				sid = c.Info().ID
 				sessions[sid] = c.Info()
-				e = reply(object{"sessionId": sid}, nil)
+				e = reply(object{"sessionId": sid, "configOptions": cat.options(c.Info())}, nil)
 			} else {
 				s, err := c.Get(ctx, sid)
 				if err != nil {
@@ -95,7 +125,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 						update("agent_message_chunk", rec.Text)
 					}
 				}
-				e = reply(object{}, nil)
+				e = reply(object{"configOptions": cat.options(s.Info)}, nil)
 			}
 		case "session/cancel":
 			state.Lock()
@@ -168,4 +198,11 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		}
 	}
 	return wire.Err
+}
+func str(a any) string { s, _ := a.(string); return s }
+func notification(id string, update object) object {
+	return object{"method": "session/update", "params": object{"sessionId": id, "update": update}}
+}
+func chunk(kind, text string) object {
+	return object{"sessionUpdate": kind, "content": object{"type": "text", "text": text}}
 }

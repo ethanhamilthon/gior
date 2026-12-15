@@ -33,9 +33,11 @@ type response struct {
 
 func NewWire(ctx context.Context, in io.Reader, send func(map[string]any) error, o *Options) *Wire {
 	w := &Wire{Lines: make(chan []byte, 64), done: make(chan struct{}), serial: make(chan struct{}, 1), send: send}
-	o.Module = g.Module{}
-	for _, op := range []string{"ask", "pick", "render", "append_input"} {
-		o.Module[op] = func(c g.CallContext, args []any) (any, error) { return w.invoke(c, op, args) }
+	if o.Mode == "rpc" {
+		o.Module = g.Module{}
+		for _, op := range []string{"ask", "pick", "render", "append_input"} {
+			o.Module[op] = func(c g.CallContext, args []any) (any, error) { return w.invoke(c, op, args) }
+		}
 	}
 	go func() {
 		defer close(w.Lines)
