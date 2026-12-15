@@ -100,6 +100,15 @@ func TestTools(t *testing.T) {
 			if len(parts) != 4 || parts[2].(object)["newText"] != "abcd" || u["rawOutput"] != "result\n" {
 				t.Fatal(u)
 			}
+			list := p.call("session/list", object{})["sessions"].([]any)
+			if len(list) != 1 || list[0].(object)["sessionId"] != sid {
+				t.Fatal(list)
+			}
+			p.updates = nil
+			p.call("session/load", object{"sessionId": sid, "cwd": o.CWD})
+			if len(p.updates) < 4 {
+				t.Fatal(p.updates)
+			}
 			return
 		}
 	}

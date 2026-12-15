@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 type object = map[string]any
@@ -21,7 +22,10 @@ type request struct {
 	Method  string
 	Params  struct {
 		SessionID, CWD, ConfigID, Value string
-		Prompt                          []struct{ Type, Text, Data string }
+		Prompt                          []struct {
+			Type, Text, Data, URI string
+			Resource              struct{ URI, Text, Blob, MimeType string }
+		}
 	}
 }
 
@@ -92,8 +96,18 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				e = reply(object{"configOptions": cat.options(snapshot.Info)}, err)
 			}
 		case "initialize":
-			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
-		case "session/new", "session/load":
+			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "sessionCapabilities": object{"list": object{}, "resume": object{}}, "promptCapabilities": object{"image": true, "embeddedContext": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
+		case "session/list":
+			rows, err := c.LocalSessions(ctx)
+			items := []object{}
+			dir, _ := filepath.EvalSymlinks(p.CWD)
+			for _, row := range rows {
+				if p.CWD == "" || dir == row.CWD {
+					items = append(items, object{"sessionId": row.ID, "title": row.Title, "cwd": row.CWD, "updatedAt": time.Unix(0, row.UpdatedAt).UTC().Format(time.RFC3339Nano)})
+				}
+			}
+			e = reply(object{"sessions": items}, err)
+		case "session/new", "session/load", "session/resume":
 			cwd, err := filepath.EvalSymlinks(p.CWD)
 			if err != nil || cwd != c.Options.CWD {
 				e = reply(nil, errors.New("cwd must match process directory"))
@@ -116,8 +130,10 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					break
 				}
 				sessions[sid] = s.Info
-				if err := stream.replay(s.Records); err != nil {
-					return err
+				if req.Method == "session/load" {
+					if err := stream.replay(s.Records); err != nil {
+						return err
+					}
 				}
 				e = reply(object{"configOptions": cat.options(s.Info)}, nil)
 			}
@@ -140,6 +156,13 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				switch b.Type {
 				case "text":
 					text.WriteString(b.Text)
+				case "resource_link":
+					text.WriteString("\n" + b.URI + "\n")
+				case "resource":
+					text.WriteString("\n" + b.Resource.URI + "\n" + b.Resource.Text + "\n")
+					if b.Resource.Blob != "" && strings.HasPrefix(b.Resource.MimeType, "image/") {
+						input.Images = append(input.Images, b.Resource.Blob)
+					}
 				case "image":
 					input.Images = append(input.Images, b.Data)
 				}
