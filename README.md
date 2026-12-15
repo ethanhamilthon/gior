@@ -9,9 +9,9 @@ Gior is a terminal coding agent with a persistent Lua 5.4 REPL. A single executa
 curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
 ```
 
-The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.2` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
+The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.2.0` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
 
-**0.1 is a breaking release:** fresh database and plugin API, no migrations. Stop all Gior processes and back up your old Gior home (provider settings, plugins, SQLite side files) before upgrading. Old plugins must be ported.
+**0.2.0 changes the Go, Lua and RPC APIs.** Back up your Gior home before upgrading. Session data and provider settings from 0.1 are retained. Port plugins to `require('client')` and package exports; replace `g.call` and transport-specific modules. See [Lua packages](docs/lua.md).
 
 ## First run
 
@@ -29,7 +29,7 @@ Import `giorlib` directly without installing the CLI. Use Go 1.24.2 or newer wit
 ```sh
 mkdir gior-demo && cd gior-demo
 go mod init example.com/gior-demo
-go get github.com/ethanhamilthon/gior/giorlib@v0.1.2
+go get github.com/ethanhamilthon/gior/giorlib@v0.2.0
 ```
 
 Save this as `main.go`. It sends one tool-free request and keeps provider settings in memory, separate from your CLI profile.
@@ -66,28 +66,22 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	p := giorlib.Provider{
-		Name: "ds", Protocol: "responses", URL: "https://api.deepseek.com", Key: key,
-	}
-	if err := rt.SaveProvider(ctx, p); err != nil {
-		return err
-	}
-	answer, _, err := rt.Complete(ctx, "What is a goroutine?", giorlib.CompletionOptions{
-		Provider: p.Name, Model: "deepseek-flash", Effort: "low",
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Println(answer)
-	return nil
+	return rt.Load(ctx, "demo", map[string]string{"init": `
+        local g = require('gior')
+        g.provider.create{name='ds', protocol='responses', url='https://api.deepseek.com',
+                          key=os.getenv('DEEPSEEK_API_KEY')}
+        local answer=g.llm{provider='ds',model='deepseek-flash',effort='low',
+                           prompt='What is a goroutine?'}
+        print(answer)
+    `})
 }
 ```
 
-Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges may apply). For streaming, session history and Lua tools, use [`Runtime.Turn`](docs/api.md) instead of `Complete`.
+Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges may apply). For streaming, session history and Lua tools, use [`Runtime.Turn`](docs/api.md) with a draft ID.
 
 ## Files and trust
 
-`$GIOR_HOME` defaults to `~/.gior` and can be overridden with `--home`. `main.db` stores session history, images, providers, shared JSON data and turn locks. Global packages live in `plugins/<name>/init.lua`. Project packages live **only** in `$PWD/.gior/plugins/<name>/init.lua`. No parent search, project database or root init script. A local directory replaces an entire global package with the same name.
+`$GIOR_HOME` defaults to `~/.gior` and can be overridden with `--home`. `main.db` stores session history, images, providers, shared JSON data and turn locks. Global packages live in `plugins/<name>/init.lua`. Project packages live **only** in `$PWD/.gior/plugins/<name>/init.lua`. No parent search, project database or root init script. Global and local packages have separate `plugin-` and `local-` names.
 
 **Images in the TUI.** A pasted image is saved under `/var/tmp` and inserted as an `@path` mention; it is not attached to the prompt, so the model opens it with `view`. Image-only user messages are not shown in the transcript, and the TUI does not use the kitty graphics protocol.
 

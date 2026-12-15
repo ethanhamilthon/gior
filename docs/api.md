@@ -1,31 +1,28 @@
-# Runtime and transport API (0.1)
+# Runtime and transport API (0.2.0)
 
 ```go
-rt, err := giorlib.Open(giorlib.Options{
-    Database: ":memory:", // or an explicit path to a SQLite file
-    Packages: []giorlib.Package{{Name: "example", Files: map[string][]byte{
-        "init.lua": []byte(`require('gior').fn('square', function(x) return x*x end)`),
-    }}},
-})
+rt, err := giorlib.Open(giorlib.Options{Database: "main.db", Client: module})
 if err != nil { return err }
 defer rt.Close()
-err = rt.SaveProvider(ctx, giorlib.Provider{Name:"local", Protocol:"chat", URL:"http://localhost:8080/v1"})
-if err != nil { return err }
-turn, err := rt.Turn(ctx, giorlib.TurnOptions{
-    Provider: "local", Model: "example", CWD: cwd,
-    Input: giorlib.Input{Text: "Hello"},
+err = rt.Load(ctx, "example", map[string]string{
+    "init": `require('gior').fn('square', function(x) return x*x end)`,
 })
+if err != nil { return err }
+id := rt.Draft(giorlib.Info{CWD: cwd, Provider: "local", Model: "example"})
+turn, err := rt.Turn(ctx, giorlib.TurnOptions{SessionID: id, Input: giorlib.Input{Text: "Hello"}})
 if err != nil { return err }
 for ev := range turn.Event() { fmt.Println(ev.Kind, ev.Text) }
 ```
 
-`Open` does not discover plugins. Supply ordered `Packages`, optional `Modules` (map of names to `Module`), and a concurrent-safe `Diagnostic func(error)`. Modules expose `func(CallContext, []any) (any,error)`. `Context` is cancellable; `Runtime`, `Package`, and optional `Session` and `Turn` identify the caller. Do not assume a session during initialization. Functions may be called concurrently and must respect cancellation. Values crossing the bridge should be strings, booleans, numbers, nil, `[]any`, or `map[string]any` without cycles.
+Configure a provider first via Lua or the CLI. Open takes a database path (or `:memory:`), optional `Diagnostic func(error)` and a single `Client giorlib.Module` of named `func(CallContext, []any) (any,error)` callbacks. The host supplies the [client API](lua.md). Respect `Context` cancellation. Operations can overlap. `Session` and `Turn` are optional. Only primitive values and acyclic string maps and arrays cross the VM boundary.
 
-An empty SessionID creates a session. `turn.SessionID()` returns the ID. To resume pass an existing SessionID, omitting unchanged settings. Parallel sessions are independent. One active turn per session, also across processes using the same local SQLite database. Stale PID ownership is reclaimed on a new attempt. `turn.Steer(Input)` queues input before the next model request, without interrupting tools. `turn.Stop()` cancels. Images are raw base64 strings, not data URLs; decoded size limit 2 MiB and 2800 px per side per image.
+`Load(ctx, name, modules)` takes one unique package name and Lua sources keyed by module name, including `init`. Registrations apply only on success. External effects are not rolled back. `Load` returns `ErrBusy` during turns or queued/running commands. `Unload()` rejects active turns, cancels and drains commands, drops all packages and retains session environments. Load the packages again after unloading. `Close()` stops both commands and turns.
 
-Consume `turn.Event()` through channel closure. Events include `turn.started`, `input.accepted`, `input.rejected`, `step.started`, `text.delta`, `reasoning.delta`, `tool.streaming`, `tool.delta` (argument fragments), `tool.started` (full arguments), `tool.output.delta` (Lua `print` output including newlines), `tool.finished`, `step.finished`, `error` and `turn.finished` (Text: `completed`, `stopped`, `failed`). Events are independent of Lua hooks. Close the runtime on shutdown. Turn settings are snapshots. `Update` changes stored settings, not an ongoing request. `Sessions`, `Session`, `Providers`, `SaveProvider`, `DeleteProvider`, `Models`, `Complete`, `Data`, `SetData` and `Keys` operate on the runtime database.
+`rt.Commands()` lists resolved commands with NS, Name and Desc. `exec := cmd.Run(id)` enqueues a command asynchronously in the runtime FIFO, independently of turns. `exec.Stop()` cancels and `exec.Wait()` reports completion. Get fresh command handles after unloading.
 
-`Open` skips failed package registrations. `Reload(ctx, ReloadOptions{...})` rejects busy runtimes, builds a new registry and only swaps on success. It keeps session REPLs. Filesystem actions, requests and explicit data writes during initialization are not rollbackable.
+`Draft(Info)` allocates an in-memory session. `Session(ctx,id)` reads its snapshot or a saved session; `Sessions(ctx)` lists only saved sessions. Pass the same ID to Turn to save on first input and resume later. Independent sessions can run in parallel, with one active turn per session. Settings updated via Lua apply to future turns. `turn.Steer(Input)` queues input before the next model request; `turn.Stop()` cancels. Images are raw base64 (2 MiB and 2800 px per side per image).
+
+Drain `turn.Event()` through closure. Events include `turn.started`, `input.accepted`, `input.rejected`, `step.started`, `text.delta`, `reasoning.delta`, `tool.streaming`, `tool.delta`, `tool.started`, `skill.read` (Text is the skill name), `tool.output.delta`, `tool.finished`, `step.finished`, `error`, `turn.finished` (completed/stopped/failed).
 
 ## JSON-RPC 2.0 (`gior rpc`)
 
@@ -37,8 +34,9 @@ Named parameters, UTF-8 lines, no batches. Keep stdin open, read continuously; r
 
 - `turn`: ID (optional saved session), Provider, Model, Effort, Text, Images. Returns `{ "ID": "..." }`. `steer` takes ID, Text, Images; `stop` takes ID.
 - `listSessions`, `getSession` (ID), `listPlugins`, `reload`.
-- `listProviders` omits keys; `saveProvider` uses Name, Protocol, URL, Key; `deleteProvider` takes Name. `models` with no params returns models and per-provider errors, or pass Name for a single provider.
-- Selected-session workflow: `start` selects a draft or an existing ID, `info` reads it, `prompt` submits Text and optional Images, `update` changes Title, Provider, Model or Effort, `close` requests a stop. EOF closes the runtime.
+- `start` selects a draft or existing ID, `info` reads it, `prompt` submits Text and optional Images, `close` requests a stop. EOF closes the runtime.
+- `commands` lists Lua commands. `command.run` accepts `ns`, `name` and optional `sessionId` (defaults to selected session). Returns `{ "id": "1" }`. `command.stop` takes that string `id`. Notification `command.finished` includes `id` and optional `error`. Messages may interleave. Use these commands instead of provider and model RPC methods.
+- Both transports use Gior extensions: respond to server requests `client.ask` (`title`) with a string, `client.pick` (`title`, `options`) with a one-based index, or either with null to cancel. `client.render` (`markdown`) and `client.append_input` (`text`, optional `opts`) are notifications. Parameters include `sessionId` when known. Process server requests even during package initialization.
 
 ## ACP (`gior acp`)
 

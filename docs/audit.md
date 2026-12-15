@@ -2,9 +2,9 @@
 
 `make lint package` runs vet and builds a release archive with static Lua and a SHA-256 checksum.
 
-`make test` (alias: `make live`) runs a single `TestLiveE2E` with race detection and statement coverage. It makes multiple billable requests and requires model listing, image input, tool calls and token usage reporting. Ordinary `go test` runs exclude it.
+`make test` (alias: `make live`) runs core tests including `TestLiveE2E` with race detection and statement coverage. It makes multiple billable requests and requires model listing, image input, tool calls and token usage reporting. Ordinary `go test` runs exclude it.
 
-The scenario exercises the public Go API, restart and resume, cancellation, session locks, steering, and two embedded Lua packages. It checks cross-package calls, skills, hooks, a Go module, nested completion, failed reload rollback and REPL state across reload. It only exercises the configured provider protocol.
+The scenario exercises the runtime and its internal persistence helpers, restart and resume, cancellation, session locks, steering, and two embedded Lua packages. It checks cross-package calls, skills, hooks, a Go module, nested completion, failed package registration rollback and REPL state across reload. It only exercises the configured provider protocol.
 
 The test accepts only environment variables. Set these in the shell before `make test`, or in GitHub **Settings → Secrets and variables → Actions**:
 
