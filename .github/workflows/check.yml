@@ -29,6 +29,7 @@ jobs:
           name=gior-$(cat VERSION)-$(go env GOOS)-$(go env GOARCH)
           mkdir -p "dist/$name"
           cp bin/gior README.md LICENSE VERSION scripts/install.sh "dist/$name/"
+          cp -R assets "dist/$name/"
           cd dist
           COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
