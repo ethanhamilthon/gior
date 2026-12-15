@@ -7,7 +7,6 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +21,6 @@ type ui struct {
 	streaming                        bool
 	reportedError                    bool
 	images                           imageStore
-	kitty                            bool // Terminal draws images through the kitty graphics protocol.
 	reasoning                        []rune
 	writingAfter                     int // Last helper operation seen when assistant text arrived.
 	tracker                          *tracker
@@ -74,7 +72,19 @@ func (m *ui) nextProvider() string {
 	}
 	return m.a.Info().Provider
 }
+
+// keepEffort carries the current effort over a provider switch, which would otherwise reset it.
+func (m *ui) keepEffort(settings g.Settings, current string) g.Settings {
+	if settings.Provider != "" && settings.Effort == "" {
+		settings.Effort = m.pending.Effort
+		if settings.Effort == "" {
+			settings.Effort = current
+		}
+	}
+	return settings
+}
 func (m *ui) change(settings g.Settings, action, value string) (any, error) {
+	settings = m.keepEffort(settings, m.a.Info().Effort)
 	if m.busy {
 		if settings.Provider != "" && settings.Provider != m.nextProvider() {
 			m.pending = g.Settings{Provider: settings.Provider}
@@ -119,7 +129,7 @@ func (m *ui) trustPicker() {
 	}
 }
 func newUI(ctx context.Context, o client.Options) (*ui, error) {
-	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24, kitty: kittySupported(os.Getenv)}
+	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24}
 	m.size()
 	o.Mode = "tui"
 	m.tracker = new(tracker)
@@ -156,9 +166,6 @@ func (m *ui) start(o client.Options) error {
 			case "user":
 				if r.Text != "" || len(r.Images) == 0 {
 					log.WriteString("\n" + m.userBlock(r.Text))
-				}
-				for _, img := range r.Images {
-					log.WriteString("\n" + m.imageBlock(img.Data))
 				}
 			case "assistant":
 				if s := renderMarkdown(r.Text, m.width); s != "" {

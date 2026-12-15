@@ -29,7 +29,7 @@ Start `gior` in your project. Use `/connect` to enter the provider name, protoco
 
 `$GIOR_HOME` defaults to `~/.gior` and can be overridden with `--home`. `main.db` stores session history, images, providers, shared JSON data and turn locks. Global packages live in `plugins/<name>/init.lua`. Project packages live **only** in `$PWD/.gior/plugins/<name>/init.lua`. No parent search, project database or root init script. A local directory replaces an entire global package with the same name.
 
-**Images in the TUI.** A pasted image is saved under `/var/tmp` and inserted as an `@path` mention; it is not attached to the prompt, so the model opens it with `view`. Images the model views are drawn in the transcript through the kitty graphics protocol (kitty, Ghostty, WezTerm). Other terminals get a one-line `[image png WxH]` placeholder. Set `GIOR_IMAGES=kitty` or `GIOR_IMAGES=off` to override detection.
+**Images in the TUI.** A pasted image is saved under `/var/tmp` and inserted as an `@path` mention; it is not attached to the prompt, so the model opens it with `view`. Image-only user messages are not shown in the transcript, and the TUI does not use the kitty graphics protocol.
 
 **Packages run as your OS user.** TUI asks before loading local plugins and remembers the choice per canonical directory. RPC and ACP always load local plugins by default, independently of that choice. Use `gior rpc --no-plugins` or `gior acp --no-plugins` in untrusted directories. `--no-plugins` disables both global and local user packages; it does not disable built-in client tools. `--exclude sh,write,edit` only skips the corresponding client registrations. Neither flag is a system sandbox. Do not run an agent against sensitive files without separate OS-level isolation.
 

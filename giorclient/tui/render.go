@@ -85,15 +85,14 @@ func (m *ui) event(e g.Event) string {
 		return m.flush()
 	case "input.accepted":
 		m.repaintInput = true
-		if e.Text == "" {
-			if data := m.tracker.takeImage(); data != "" {
-				return m.flush() + m.message(m.imageBlock(data))
-			}
+		if e.Text == "" && m.tracker.takeImage() != "" {
+			// Image-only input has nothing to show as a user message.
+			return m.flush()
 		}
 		return m.flush() + m.message(m.userBlock(e.Text))
 	case "input.rejected":
 		if e.Text == "" {
-			if data := m.tracker.takeImage(); data != "" {
+			if m.tracker.takeImage() != "" {
 				return m.flush() + m.message(system("Not sent: image"))
 			}
 		}
