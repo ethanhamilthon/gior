@@ -370,6 +370,10 @@ func (t *Turn) commit(i Info, records ...Record) error {
 }
 func (t *Turn) emit(kind, text string) {
 	ev := Event{Kind: kind, Text: text, SessionID: t.id, TurnID: t.turn}
+	if kind == "step.finished" {
+		usage := t.info.Usage
+		ev.Usage = &usage
+	}
 	select {
 	case t.events <- ev:
 	default:

@@ -34,7 +34,7 @@ assert(decode_json(encode_json('private'))=='private')`})
 		} else {
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
 		}
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		fmt.Fprint(w, `data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":25,"prompt_tokens_details":{"cached_tokens":50}}}`+"\n\ndata: [DONE]\n\n")
 	}))
 	defer srv.Close()
 	defer func() {
@@ -98,13 +98,25 @@ assert(decode_json(encode_json('private'))=='private')`})
 	if p := m.tracker.snapshot(); p.current != "decode_json" || p.operation != 11 || p.removed != 5 || p.added != 5 {
 		t.Fatalf("%+v", p)
 	}
+	checkUsage := func(want string) {
+		t.Helper()
+		wait("step.finished")
+		if !m.busy || !strings.Contains(ansi.Strip(promptText(m)), want) {
+			t.Fatalf("want %q during turn: %s", want, promptText(m))
+		}
+	}
+	checkUsage("↑100 ↓25 C50%/50% CTX125")
 	if e := wait("input.accepted"); e.Text != `adjust @"/docs/my skill.md"` {
 		t.Fatal(e.Text)
 	}
 	if m.input.Value() != "" || m.steering != "" {
 		t.Fatal(m.input)
 	}
+	checkUsage("↑200 ↓50 C50%/50% CTX125")
 	wait("turn.finished")
+	if m.stepUsage != nil {
+		t.Fatal("stale step usage")
+	}
 	m.input.InsertMention("draft", "/docs/draft")
 	m.update(key{name: "ctrl+p"})
 	if !strings.Contains(promptText(m), accent+"@skill") {

@@ -44,6 +44,7 @@ type ui struct {
 	form                             *providerForm
 	request                          uint64
 	busy                             bool
+	stepUsage                        *g.Usage
 	pending                          g.Settings
 	started                          time.Time
 }

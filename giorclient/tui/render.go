@@ -52,6 +52,7 @@ func (m *ui) event(e g.Event) string {
 		m.provisional.Reset()
 		m.reasoning = nil
 	case "step.finished":
+		m.stepUsage = e.Usage
 		m.reasoning = nil
 		return m.flush()
 	case "reasoning.delta":
@@ -105,6 +106,7 @@ func (m *ui) event(e g.Event) string {
 		return m.message(system(flat(e.Text)))
 	case "turn.finished":
 		m.reasoning = nil
+		m.stepUsage = nil
 		m.busy = false
 		if m.a != nil {
 			m.a.Refresh(m.ctx)
@@ -367,6 +369,9 @@ func (m *ui) layout() ([]string, int) {
 		var info g.Info
 		if m.a != nil {
 			info = m.a.Info()
+		}
+		if m.stepUsage != nil {
+			info.Usage = *m.stepUsage
 		}
 		lines = append(lines, footer(info, w))
 	}
