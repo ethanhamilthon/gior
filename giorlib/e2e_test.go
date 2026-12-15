@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"image"
 	"image/color"
@@ -148,19 +149,37 @@ func TestLiveE2E(t *testing.T) {
 	f := setup(t)
 	ctx := f.ctx
 	r := f.open(t)
+	f.p.Headers = map[string]string{"X-Title": "Gior"}
+	f.p.Models = map[string]object{f.opts.Model: {"name": "Live model"}}
+	// Messages-compatible gateways need not expose a model catalog.
+	if f.p.Protocol == "messages" {
+		discover := false
+		f.p.Discover = &discover
+	}
 	check(t, r.saveProvider(ctx, f.p))
 	ps, err := r.providers(ctx)
 	check(t, err)
 	require(t, len(ps) == 1 && reflect.DeepEqual(ps[0], f.p), "provider round trip failed")
-	ids, err := models(ctx, f.p)
-	require(t, err == nil && len(ids) > 0, "provider model discovery failed")
+	ids := []string{f.opts.Model}
+	if f.p.Discover == nil {
+		remote, err := discover(ctx, f.p)
+		check(t, err)
+		require(t, len(remote) > 0, "empty provider catalog")
+		ids = append(ids, remote...)
+	}
 	models, failures, err := r.models(ctx, f.p.Name)
 	check(t, err)
 	require(t, len(failures) == 0 && len(models) > 0, "runtime model discovery failed")
+	matches := 0
 	for _, row := range models {
 		m := row.(map[string]any)
 		require(t, m["provider"] == f.p.Name && slices.Contains(ids, m["id"].(string)), "model catalog mismatch")
+		if m["id"] == f.opts.Model {
+			matches++
+			require(t, m["name"] == "Live model", "missing model metadata")
+		}
 	}
+	require(t, matches == 1, "expected one merged model")
 	// The model has to see the image: all three possible answers are listed.
 	img := image.NewRGBA(image.Rect(0, 0, 128, 128))
 	for y := 0; y < 128; y++ {
@@ -200,6 +219,9 @@ func TestLiveE2E(t *testing.T) {
 	check(t, r.Close())
 	require(t, errors.Is(r.Unload(), ErrClosed), "closed runtime accepted reload")
 	r = f.open(t)
+	ps, err = r.providers(ctx)
+	check(t, err)
+	require(t, len(ps) == 1 && reflect.DeepEqual(ps[0], f.p), "lost provider settings after reopen")
 	rows, err = r.Sessions(ctx)
 	check(t, err)
 	require(t, len(rows) == 1 && rows[0].ID == id && rows[0].Title == "saved" && rows[0].Model == f.opts.Model, "lost session settings")
@@ -219,7 +241,9 @@ func TestLiveE2E(t *testing.T) {
 	second := finish(t, ctx, r, turn, token, 1)
 	require(t, len(second.Records) == 5 && reflect.DeepEqual(second.Records[:2], first.Records) && strings.Contains(second.Records[2].Text, "REPL state has been reset") && second.Info.Usage.Input > first.Info.Usage.Input, "resume lost history, reset notice or usage")
 	exercisePlugins(t, f, r, id)
-	check(t, r.deleteProvider(ctx, f.p.Name))
+	current, err := r.Session(ctx, id)
+	check(t, err)
+	check(t, r.deleteProvider(ctx, current.Info.Provider))
 	turn, err = r.Turn(ctx, resume)
 	check(t, err)
 	var failed, reported bool
@@ -268,10 +292,12 @@ g.fn('verify',function(badge)
   return code
 end)
 g.fn('version',function() return version end)
+g.command(function() g.session.update{title='command-'..version} end,{ns='test',name='mark',desc='Mark session'})
 local events={}
-for _,name in ipairs({'turn.started','prompt','step.started','tool.started','tool.finished','step.finished','turn.finished'}) do
+for _,name in ipairs({'turn.started','prompt','step.started','tool.started','skill.read','tool.finished','step.finished','turn.finished'}) do
   g.on(name,function(e)
     assert(e.session_id==e.session.id and e.turn_id~='')
+    if e.kind=='skill.read' then assert(e.text=='badge') end
     events[#events+1]=e.kind
     if e.kind=='turn.finished' then g.data.update('events',table.concat(events,',')) end
   end)
@@ -284,6 +310,13 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	peer := f.open(t)
 	code := rand.Text()[:10]
 	follow := "Now reply only with the exact code printed by the tool."
+	// Reuse the three tool turns instead of paying for three full suites.
+	chat, messages := f.p, f.p
+	if base := os.Getenv("GIORLIB_E2E_MESSAGES_BASE"); base != "" {
+		chat.Name, chat.Protocol = f.p.Name+"-chat", "chat"
+		messages.Name, messages.Protocol = f.p.Name+"-messages", "messages"
+		messages.URL = strings.TrimRight(base, "/")
+	}
 	challenge := func(c CallContext, args []any) (any, error) {
 		if c.Package != "workflow" || c.Runtime != r || c.Turn == nil || c.Session == nil || c.Session.ID != id || len(args) != 1 || args[0] != id {
 			return nil, errors.New("wrong call context")
@@ -296,6 +329,12 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 		}
 		if !errors.Is(r.Unload(), ErrBusy) {
 			return nil, errors.New("reload while active")
+		}
+		if err := r.saveProvider(c.Context, chat); err != nil {
+			return nil, err
+		}
+		if err := r.update(c.Context, id, settings{Provider: chat.Name, Model: f.opts.Model, Effort: f.opts.Effort}, ""); err != nil {
+			return nil, err
 		}
 		_, steerErr := c.Turn.Steer(Input{Text: follow})
 		return code, steerErr
@@ -315,6 +354,15 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	require(t, len(s.Records) >= 5 && s.Info.Title == "verified", "plugin session update failed")
 	tail := s.Records[len(s.Records)-5:]
 	require(t, len(tail[1].Calls) == 1 && tail[2].Role == "tool" && tail[2].CallID == tail[1].Calls[0].ID && strings.TrimSpace(tail[2].Text) == code && tail[3].Text == follow, "tool result or steering lost")
+	require(t, tail[1].Source == f.p.Protocol && tail[4].Source == f.p.Protocol && s.Info.Provider == chat.Name, "provider change must wait for the next turn")
+	original := tail[2]
+	require(t, original.ID != "" && !original.Dropped, "missing tool output ID")
+	cmds := r.Commands()
+	require(t, len(cmds) == 1, "missing workflow command")
+	check(t, cmds[0].Run(id).Wait())
+	marked, err := peer.Session(ctx, id)
+	check(t, err)
+	require(t, marked.Info.Title == "command-old" && reflect.DeepEqual(marked.Records, s.Records), "command did not preserve history")
 	proof, err := peer.data(ctx, "proof")
 	check(t, err)
 	require(t, proof == code, "missing plugin write")
@@ -324,12 +372,33 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	loadPlugins()
 	events, err := peer.data(ctx, "events")
 	check(t, err)
-	require(t, events == "turn.started,prompt,step.started,tool.started,tool.finished,step.finished,prompt,step.started,step.finished,turn.finished", "plugin hook order mismatch")
-	opts.Input.Text = `Run exactly this Lua code once: print(version()..saved). Reply only with its output.`
+	require(t, events == "turn.started,prompt,step.started,tool.started,skill.read,tool.finished,step.finished,prompt,step.started,step.finished,turn.finished", "plugin hook order mismatch")
+	require(t, errors.Is(cmds[0].Run(id).Wait(), ErrClosed), "stale command survived reload")
+	opts.Input.Text = fmt.Sprintf(`Run exactly this Lua code once and reply only with its output:
+-- The verification code is retained in saved.
+drop(%q); print(version()..saved)`, original.ID)
 	turn, err = r.Turn(ctx, opts)
 	check(t, err)
 	s = finish(t, ctx, r, turn, "new"+code, 2)
 	require(t, strings.TrimSpace(s.Records[len(s.Records)-2].Text) == "new"+code, "reload lost REPL state or reused stale module")
+	checkSource := func(s Snapshot, p provider) {
+		t.Helper()
+		n := len(s.Records)
+		require(t, s.Info.Provider == p.Name && n >= 3 && s.Records[n-3].Source == p.Protocol && s.Records[n-1].Source == p.Protocol, "wrong tool or final response protocol: expected "+p.Protocol)
+	}
+	checkSource(s, chat)
+	index := len(marked.Records) - 3
+	dropped := s.Records[index]
+	require(t, dropped.ID == original.ID && dropped.Dropped && dropped.Text == original.Text, "drop lost tool data")
+	require(t, strings.Contains(encoded(payload(chat.Protocol, s.Info, "", s.Records, true)), "[dropped, use recover("), "missing drop marker")
+	check(t, r.saveProvider(ctx, messages))
+	check(t, r.update(ctx, id, settings{Provider: messages.Name, Model: f.opts.Model, Effort: f.opts.Effort}, ""))
+	opts.Input.Text = fmt.Sprintf(`Run exactly this Lua code once and reply only with its output: recover(%q); print(saved)`, original.ID)
+	turn, err = r.Turn(ctx, opts)
+	check(t, err)
+	s = finish(t, ctx, r, turn, code, 2)
+	checkSource(s, messages)
+	require(t, reflect.DeepEqual(s.Records[index], original), "recover did not restore original tool output")
 	check(t, r.Unload())
 	opts.Input.Text = "Reply OK"
 	turn, err = r.Turn(ctx, opts)

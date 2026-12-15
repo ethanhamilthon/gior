@@ -2,9 +2,11 @@ package giorlib
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -40,4 +42,60 @@ func TestModelDiscovery(t *testing.T) {
 	check(2, true)
 	call("provider.update", object{"name": "a", "discover": false})
 	check(2, false)
+}
+
+// Check model IDs on the wire without paying for a second live model.
+func TestMidTurnModelChange(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body struct{ Model string }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		n := requests.Add(1)
+		want := "first"
+		if n == 3 {
+			want = "second"
+		}
+		if body.Model != want {
+			t.Errorf("request %d: got model %s, want %s", n, body.Model, want)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"id":"call","function":{"name":"lua","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", encoded(object{"code": "switch_model()"}))
+		} else {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\n")
+		}
+	}))
+	defer server.Close()
+	ctx := t.Context()
+	r, err := Open(Options{Database: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.saveProvider(ctx, provider{Name: "test", Protocol: "chat", URL: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Load(ctx, "switch", map[string]string{"init": `
+local g = require('gior')
+g.fn('switch_model',function() g.session.update{model='second'} end)`}); err != nil {
+		t.Fatal(err)
+	}
+	id := r.Draft(Info{Provider: "test", Model: "first"})
+	for _, want := range []int32{2, 3} {
+		turn, err := r.Turn(ctx, TurnOptions{SessionID: id, Input: Input{Text: "go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ev := range turn.Event() {
+			if ev.Kind == "error" {
+				t.Fatal(ev.Text)
+			}
+		}
+		if requests.Load() != want {
+			t.Fatalf("expected %d requests, got %d", want, requests.Load())
+		}
+	}
 }

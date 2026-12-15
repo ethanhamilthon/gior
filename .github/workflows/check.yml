@@ -51,6 +51,7 @@ jobs:
           GIORLIB_E2E_NAME: ${{ vars.GIORLIB_E2E_NAME }}
           GIORLIB_E2E_PROTO: ${{ vars.GIORLIB_E2E_PROTO }}
           GIORLIB_E2E_BASE: ${{ vars.GIORLIB_E2E_BASE }}
+          GIORLIB_E2E_MESSAGES_BASE: ${{ vars.GIORLIB_E2E_MESSAGES_BASE || format('{0}/anthropic/v1', vars.GIORLIB_E2E_BASE) }}
           GIORLIB_E2E_MODEL: ${{ vars.GIORLIB_E2E_MODEL }}
           GIORLIB_E2E_EFFORT: ${{ vars.GIORLIB_E2E_EFFORT }}
           GIORLIB_E2E_KEY: ${{ secrets.GIORLIB_E2E_KEY }}
