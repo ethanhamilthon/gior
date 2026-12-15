@@ -125,7 +125,11 @@ func (s *rpcServer) call(r request) (any, error) {
 	case "getSession":
 		return s.a.Get(ctx, p.ID)
 	case "commands":
-		return s.a.Commands(), nil
+		cmds := s.a.Commands()
+		if cmds == nil {
+			cmds = []g.Command{}
+		}
+		return cmds, nil
 	case "command.run":
 		id := p.SessionID
 		if id == "" {

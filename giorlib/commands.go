@@ -6,8 +6,10 @@ import (
 )
 
 type Command struct {
-	NS, Name, Desc string
-	b              binding
+	NS   string `json:"ns"`
+	Name string `json:"name"`
+	Desc string `json:"desc"`
+	b    binding
 }
 type Execution struct {
 	cancel context.CancelFunc

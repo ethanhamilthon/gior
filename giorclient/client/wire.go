@@ -8,6 +8,7 @@ import (
 	"fmt"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -46,6 +47,9 @@ func NewWire(ctx context.Context, in io.Reader, send func(map[string]any) error,
 			if json.Unmarshal(s.Bytes(), &r) == nil && r.Method == "" && len(r.ID) > 0 {
 				if v, ok := w.pending.LoadAndDelete(r.ID); ok {
 					v.(chan response) <- r
+					continue
+				}
+				if strings.HasPrefix(r.ID, "client-") {
 					continue
 				}
 			}
