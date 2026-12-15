@@ -46,7 +46,9 @@ func (m *ui) event(e g.Event) string {
 			m.tracker.info(m.ctx, []any{e.Kind, e.Change.Outputs + e.Change.Images})
 		}
 	case "skill.read":
-		m.tracker.info(m.ctx, []any{e.Kind})
+		m.tracker.info(m.ctx, []any{"note", "skill"})
+	case "note":
+		m.tracker.info(m.ctx, []any{"note", e.Text})
 	case "tool.started":
 		m.beginPhase(code)
 		return m.flush()

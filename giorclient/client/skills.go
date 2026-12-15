@@ -6,6 +6,7 @@ import (
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 type skill struct{ desc, body string }
@@ -39,6 +40,17 @@ func (c *Client) skillModule(m g.Module) {
 			return nil, errors.New("expected skill name, desc and body")
 		}
 		pending[name] = skill{desc, body}
+		return nil, nil
+	}
+	m["note"] = func(cc g.CallContext, args []any) (any, error) {
+		name := ""
+		if len(args) == 1 {
+			name, _ = args[0].(string)
+		}
+		if name == "" || len(name) > 32 || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return nil, errors.New("expected note name: 1-32 bytes without spaces")
+		}
+		cc.Publish("note", name)
 		return nil, nil
 	}
 	m["read_skill"] = func(cc g.CallContext, args []any) (any, error) {

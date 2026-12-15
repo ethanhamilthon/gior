@@ -7,6 +7,7 @@ import (
 
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,10 +15,39 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+type note struct {
+	name string
+	n    int
+}
+
+// Built-in notes keep fixed slots so the status line does not reorder.
+var builtinNotes = []string{"skill", "read", "view", "search", "bash"}
+
 type progress struct {
-	skill, read, search, bash int
-	dropped, recovered        int
-	removed, added            int
+	notes              []note // Built-ins first, then plugin names by first use.
+	dropped, recovered int
+	removed, added     int
+}
+
+// note returns a copy with name incremented; snapshots stay immutable.
+func (p progress) note(name string) progress {
+	notes := slices.Clone(p.notes)
+	if i := slices.IndexFunc(notes, func(n note) bool { return n.name == name }); i >= 0 {
+		notes[i].n++
+	} else if j := slices.Index(builtinNotes, name); j >= 0 {
+		at := len(notes)
+		for i, n := range notes {
+			if k := slices.Index(builtinNotes, n.name); k < 0 || k > j {
+				at = i
+				break
+			}
+		}
+		notes = slices.Insert(notes, at, note{name, 1})
+	} else {
+		notes = append(notes, note{name, 1})
+	}
+	p.notes = notes
+	return p
 }
 
 func (p progress) status(t tokens, prefix string, width int) string {
@@ -29,11 +59,9 @@ func (p progress) status(t tokens, prefix string, width int) string {
 		prefix += diff
 	}
 	sep := " · "
-	for _, c := range []struct {
-		n    int
-		name string
-	}{{p.skill, "skill"}, {p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}, {p.dropped, "drop"}, {p.recovered, "recover"}} {
-		if c.name == "drop" {
+	counts := append(slices.Clone(p.notes), note{"", 0}, note{"drop", p.dropped}, note{"recover", p.recovered})
+	for _, c := range counts {
+		if c.name == "" {
 			sep = " · "
 		}
 		if c.n == 0 {
@@ -102,8 +130,15 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		} else {
 			p.recovered += n
 		}
-	case "skill.read":
-		p.skill++
+	case "note":
+		name, ok := "", len(args) == 2
+		if ok {
+			name, ok = args[1].(string)
+		}
+		if !ok || name == "" {
+			return nil, fmt.Errorf("expected note name")
+		}
+		p = p.note(name)
 	case "reset":
 		p = progress{}
 		t.path, t.before = "", ""
@@ -131,12 +166,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 
 		t.path, t.before = "", ""
 		switch name {
-		case "read", "view", "send_image":
-			p.read++
-		case "ls", "glob", "grep":
-			p.search++
-		case "sh":
-			p.bash++
 		case "edit", "write", "append", "remove":
 			if !filepath.IsAbs(arg) {
 				arg = filepath.Join(cwd, arg)

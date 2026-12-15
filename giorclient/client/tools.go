@@ -22,6 +22,10 @@ import (
 )
 
 type object = map[string]any
+
+// Built-in helpers counted in client activity; plugins use client.note.
+var helperNotes = map[string]string{"read": "read", "send_image": "view", "ls": "search", "glob": "search", "grep": "search", "sh": "bash"}
+
 type tools struct {
 	cwd  string
 	turn *g.Turn
@@ -43,6 +47,9 @@ func common(o Options) g.Module {
 					}
 				}
 				o.Track(c.Context, []any{"start", op, arg, o.CWD})
+			}
+			if n := helperNotes[op]; n != "" {
+				c.Publish("note", n)
 			}
 			var path, before string
 			trackChange := false
