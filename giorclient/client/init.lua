@@ -24,6 +24,10 @@ for name,desc in pairs(topics) do
   end
 end
 table.sort(descriptions)
+if not client.excluded('sh') then
+  descriptions[#descriptions+1]=[[Use sh only to run commands such as builds and tests. Never use sh for file operations, including via cat, grep, sed, rm, redirection, or scripts.
+Use the registered Lua helpers: read, grep, ls, and glob to read, list, or search files; edit, append, and write to create or modify files. Delete files or directories only with remove. If a required helper is unavailable, do not fall back to sh.]]
+end
 g.instruction('tools',table.concat(descriptions,'\n'))
 require('skills.gior')
 require('skills.plugins')(topics)
