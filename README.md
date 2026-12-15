@@ -2,9 +2,7 @@
 
 Gior is a fast, extensible, open-source AI harness for coding and everyday tasks. We built it to adapt to any workflow, support self-improvement, and keep token usage low. Gior brings a few fresh ideas to the table. Read on to see how they work.
 
-<video src="assets/gior.mp4" autoplay loop muted playsinline controls width="100%">
-  <a href="assets/gior.mp4">Gior terminal demo video</a>
-</video>
+https://github.com/user-attachments/assets/8711e6a8-40c3-46cf-9965-f76fa3933bbc
 
 ## Installation and first run
 
