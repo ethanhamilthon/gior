@@ -25,6 +25,8 @@ for name,desc in pairs(topics) do
 end
 table.sort(descriptions)
 g.instruction('tools',table.concat(descriptions,'\n'))
+require('skills.gior')
+require('skills.plugins')(topics)
 require('commands.connect')
 require('commands.model')
 require('commands.effort')

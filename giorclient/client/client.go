@@ -13,7 +13,7 @@ import (
 	"sync"
 )
 
-//go:embed init.lua commands/*.lua
+//go:embed init.lua commands/*.lua skills/*.lua
 var startup embed.FS
 
 type Options struct {
@@ -153,6 +153,10 @@ func (c *Client) load(ctx context.Context, decision *bool) error {
 	builtin, e := modules(startup)
 	if e != nil {
 		return e
+	}
+	switch o.Mode {
+	case "tui", "rpc", "acp":
+		builtin["init"] += fmt.Sprintf("\nrequire(%q)", "skills."+o.Mode)
 	}
 	if e = c.Load(ctx, "__builtin-client", builtin); e != nil {
 		return e
