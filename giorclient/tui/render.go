@@ -326,31 +326,54 @@ func (m *ui) layout() ([]string, int) {
 	var heading string
 	if m.active != nil {
 		heading = m.active.args[0].(string)
-	} else if p != nil && p.command == "trust" {
+	} else if p != nil && p.command != "/" && p.command != "@" {
 		heading = flat(p.title)
 	}
-	if heading != "" && h > 4 {
-		title := strings.Split(renderMarkdown(heading, w), "\n")
-		title = title[:min(len(title), h-4)]
-		lines = append(lines, title...)
-		h -= len(title)
+	// Reserve the cursor row and footer, then at least one option and title
+	// row before spending remaining space on gaps and input padding.
+	bar := min(1, h-1)
+	room := h - bar - 1
+	options := p != nil && room > 0
+	if options {
+		room--
 	}
-	pad, bar := 0, 0
-	if h >= 2 {
-		bar = 1
+	var title []string
+	if heading != "" && room > 0 {
+		if rendered := renderMarkdown(heading, w); rendered != "" {
+			title = strings.Split(rendered, "\n")
+			room--
+		}
 	}
-	if h >= 4 {
+	gaps := 0
+	if options || len(title) > 0 {
+		gaps = 2
+	}
+	if options && len(title) > 0 {
+		gaps++
+	}
+	spaced := room >= gaps
+	if spaced {
+		room -= gaps
+	}
+	pad := 0
+	if room >= 2 {
 		pad = 1
+		room -= 2
 	}
 	var menu []string
-	if p != nil && h >= 4 {
-		if h < 7 {
-			pad = 0
-		}
-		if h >= 5 {
+	if spaced && gaps > 0 {
+		menu = append(menu, "")
+	}
+	if len(title) > 0 {
+		n := min(len(title), 1+room)
+		menu = append(menu, title[:n]...)
+		room -= n - 1
+		if spaced {
 			menu = append(menu, "")
 		}
-		count := min(6, max(1, len(p.matches)), h-2*pad-bar-len(menu)-2)
+	}
+	if options {
+		count := min(6, max(1, len(p.matches)), 1+room)
 		start := max(0, min(p.index-count/2, len(p.matches)-count))
 		for j := start; j < start+count; j++ {
 			label := "no matches"
@@ -363,7 +386,9 @@ func (m *ui) layout() ([]string, int) {
 			}
 			menu = append(menu, ansi.Truncate(marker+label, w, "")+reset)
 		}
-		menu = append(menu, "")
+		if spaced {
+			menu = append(menu, "")
+		}
 	}
 	limit := h - 2*pad - bar - len(menu)
 	first := max(0, min(i-limit/2, len(rows)-limit))

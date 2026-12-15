@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"strings"
@@ -77,7 +78,7 @@ func TestInlineCommandDraft(t *testing.T) {
 	if err = a.Select(ctx, o); err != nil {
 		t.Fatal(err)
 	}
-	draft := editor{left: "До\n", right: "после"}
+	draft := editor{left: "Before\n", right: "after"}
 	m.input = draft
 	m.input.InsertString("/conn")
 	result := m.update(key{name: "enter"})
@@ -122,5 +123,34 @@ func TestInlineCommandDraft(t *testing.T) {
 	m.update(key{name: "esc"})
 	if m.input.left != draft.left+"src/main.go " || m.input.right != draft.right {
 		t.Fatal(m.input)
+	}
+}
+func TestInteractionLayout(t *testing.T) {
+	for _, op := range []string{"ask", "pick"} {
+		m := ui{width: 60, height: 20}
+		q := &interaction{ctx: t.Context(), op: op, args: []any{"**Title**", []any{"one", "two"}}}
+		m.receive(q)
+		m.nextRequest()
+		rows, _ := m.layout()
+		if m.cursorRow != 1 || !strings.HasPrefix(rows[2], fieldBG) || rows[3] != "" || strings.TrimSpace(ansi.Strip(rows[4])) != "Title" || rows[5] != "" {
+			t.Fatalf("%s: %q", op, rows)
+		}
+		if op == "ask" && len(rows) != 7 {
+			t.Fatal(rows)
+		}
+		if op == "pick" && (len(rows) != 10 || ansi.Strip(rows[6]) != "> one" || rows[8] != "") {
+			t.Fatal(rows)
+		}
+		q.args[0] = strings.Repeat("long title ", 50)
+		for h := 3; h <= 22; h++ {
+			m.height = h
+			rows, _ = m.layout()
+			if len(rows) > h-2 || !strings.HasPrefix(rows[m.cursorRow], fieldBG) {
+				t.Fatalf("height %d: %q", h, rows)
+			}
+			if op == "pick" && h >= 5 && !strings.Contains(ansi.Strip(strings.Join(rows, "\n")), "> one") {
+				t.Fatalf("missing option at height %d: %q", h, rows)
+			}
+		}
 	}
 }
