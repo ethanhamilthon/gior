@@ -20,7 +20,7 @@ type Info struct {
 	Usage                                   Usage
 }
 type Usage struct{ Input, Output, Cached, CacheBase, Context, LastCached, LastCacheBase int }
-type Provider struct {
+type provider struct {
 	Headers             map[string]string `json:",omitempty"`
 	Models              map[string]object `json:",omitempty"`
 	Discover            *bool             `json:",omitempty"`
@@ -106,19 +106,25 @@ func query[T any](ctx context.Context, db querier, q string, args ...any) ([]T, 
 func (r *Runtime) Sessions(ctx context.Context) ([]Info, error) {
 	return query[Info](ctx, r.db, "SELECT json_set(data,'$.Active',json(CASE WHEN EXISTS(SELECT 1 FROM locks WHERE session=id) THEN 'true' ELSE 'false' END)) FROM sessions ORDER BY updated DESC")
 }
-func lookupProvider(ctx context.Context, db *sql.DB, name string) (Provider, error) {
+func lookupProvider(ctx context.Context, db *sql.DB, name string) (provider, error) {
 	var raw []byte
 	if err := db.QueryRowContext(ctx, "SELECT data FROM providers WHERE name=?", name).Scan(&raw); err != nil {
-		return Provider{}, fmt.Errorf("provider %q: %w", name, err)
+		return provider{}, fmt.Errorf("provider %q: %w", name, err)
 	}
-	var p Provider
+	var p provider
 	err := json.Unmarshal(raw, &p)
 	return p, err
 }
-func (r *Runtime) Providers(ctx context.Context) ([]Provider, error) {
-	return query[Provider](ctx, r.db, "SELECT data FROM providers ORDER BY name")
+func (r *Runtime) providers(ctx context.Context) ([]provider, error) {
+	return query[provider](ctx, r.db, "SELECT data FROM providers ORDER BY name")
 }
 func (r *Runtime) Session(ctx context.Context, id string) (Snapshot, error) {
+	r.mu.Lock()
+	i, ok := r.drafts[id]
+	r.mu.Unlock()
+	if ok {
+		return Snapshot{Info: i}, nil
+	}
 	return load(ctx, r.db, id)
 }
 func load(ctx context.Context, db *sql.DB, id string) (s Snapshot, err error) {
@@ -140,7 +146,7 @@ func load(ctx context.Context, db *sql.DB, id string) (s Snapshot, err error) {
 	s.Records, err = query[Record](ctx, tx, "SELECT data FROM history WHERE session=? ORDER BY seq", id)
 	return
 }
-func (r *Runtime) SaveProvider(ctx context.Context, p Provider) error {
+func (r *Runtime) saveProvider(ctx context.Context, p provider) error {
 	if p.Name == "" || p.URL == "" || (p.Protocol != "chat" && p.Protocol != "responses" && p.Protocol != "messages") {
 		return errors.New("need name, URL and protocol chat/responses/messages")
 	}
@@ -156,11 +162,11 @@ func (r *Runtime) SaveProvider(ctx context.Context, p Provider) error {
 	_, err = r.db.ExecContext(ctx, "INSERT OR REPLACE INTO providers VALUES(?,?)", p.Name, string(data))
 	return err
 }
-func (r *Runtime) DeleteProvider(ctx context.Context, name string) error {
+func (r *Runtime) deleteProvider(ctx context.Context, name string) error {
 	_, err := r.db.ExecContext(ctx, "DELETE FROM providers WHERE name=?", name)
 	return err
 }
-func (r *Runtime) Data(ctx context.Context, key string) (any, error) {
+func (r *Runtime) data(ctx context.Context, key string) (any, error) {
 	var raw string
 	e := r.db.QueryRowContext(ctx, "SELECT value FROM data WHERE key=?", key).Scan(&raw)
 	if e == sql.ErrNoRows {
@@ -169,12 +175,12 @@ func (r *Runtime) Data(ctx context.Context, key string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return DecodeJSON(raw)
+	return decodeJSON(raw)
 }
-func (r *Runtime) Keys(ctx context.Context) ([]string, error) {
+func (r *Runtime) keys(ctx context.Context) ([]string, error) {
 	return query[string](ctx, r.db, "SELECT json_quote(key) FROM data ORDER BY key")
 }
-func (r *Runtime) SetData(ctx context.Context, key string, v any) error {
+func (r *Runtime) setData(ctx context.Context, key string, v any) error {
 	if v == nil {
 		_, e := r.db.ExecContext(ctx, "DELETE FROM data WHERE key=?", key)
 		return e

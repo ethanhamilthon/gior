@@ -30,7 +30,7 @@ func TestModelDiscovery(t *testing.T) {
 	}
 	call("provider.create", object{"name": "a", "protocol": "chat", "url": s.URL, "headers": object{"X-Title": "Gior"}, "models": object{"x": object{"context": int64(400000), "name": "X", "price": object{"input": 1.25}}, "y": object{}}})
 	check := func(n int, fail bool) {
-		v, errs, e := r.Models(c.Context, "a")
+		v, errs, e := r.models(c.Context, "a")
 		if e != nil || len(v) != n || obj(v[0])["name"] != "X" || (errs["a"] != nil) != fail {
 			t.Fatal(v, errs, e)
 		}

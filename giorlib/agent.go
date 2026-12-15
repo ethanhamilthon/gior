@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-type Settings struct{ Provider, Model, Effort, Title string }
+type settings struct{ Provider, Model, Effort, Title string }
 type Event struct {
 	Old, New  string `json:",omitempty"`
 	Automatic bool   `json:",omitempty"`
@@ -34,18 +34,12 @@ func newID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString
 
 type Options struct {
 	Database   string
-	Modules    map[string]Module
-	Packages   []Package
+	Client     Module
 	Diagnostic func(error)
 }
-type ReloadOptions struct {
-	Modules  map[string]Module
-	Packages []Package
-}
 type TurnOptions struct {
-	SessionID, CWD, Provider, Model, Effort string
-	DraftID                                 string // Optional previously reserved session ID.
-	Input                                   Input
+	SessionID string
+	Input     Input
 }
 type Runtime struct {
 	shutdown        chan struct{}
@@ -54,7 +48,10 @@ type Runtime struct {
 	closed, loading bool
 	active          map[string]*Turn
 	states          map[string]*repl
-	drafts          map[string]bool
+	drafts          map[string]Info
+	agent           *engine
+	client          Module
+	queue           []*Execution
 	registry        *registry
 	diagnostic      func(error)
 }
@@ -78,41 +75,31 @@ func Open(o Options) (*Runtime, error) {
 		return nil, e
 	}
 	r := &Runtime{shutdown: make(chan struct{}), db: db, active: map[string]*Turn{}, states: map[string]*repl{}, diagnostic: o.Diagnostic}
-	r.registry, e = r.build(context.Background(), ReloadOptions{o.Modules, o.Packages}, false)
-	if e != nil {
-		db.Close()
-		return nil, e
-	}
+	r.client = o.Client
+	r.agent = newEngine(sandbox)
+	r.registry = r.newRegistry()
+	r.drafts = map[string]Info{}
 	return r, nil
 }
-func (r *Runtime) Initialize(ctx context.Context, o ReloadOptions) error {
-	return r.reload(ctx, o, false)
-}
-func (r *Runtime) Reload(ctx context.Context, o ReloadOptions) error { return r.reload(ctx, o, true) }
-func (r *Runtime) reload(ctx context.Context, o ReloadOptions, strict bool) error {
+func (r *Runtime) Unload() error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		return ErrClosed
 	}
-	if len(r.active) > 0 || r.loading {
+	if r.loading || len(r.active) > 0 {
 		r.mu.Unlock()
 		return ErrBusy
 	}
 	r.loading = true
 	r.mu.Unlock()
-	next, e := r.build(ctx, o, strict)
+	r.drain()
+	r.registry.close()
 	r.mu.Lock()
-	old := r.registry
-	if e == nil {
-		r.registry = next
-	}
+	r.registry = r.newRegistry()
 	r.loading = false
 	r.mu.Unlock()
-	if e == nil {
-		old.close()
-	}
-	return e
+	return nil
 }
 func (r *Runtime) Close() error {
 	r.mu.Lock()
@@ -136,10 +123,9 @@ func (r *Runtime) Close() error {
 		for range t.events {
 		}
 	}
+	r.drain()
 	r.registry.close()
-	for _, s := range r.states {
-		s.vm.Close()
-	}
+	r.agent.vm.Close()
 	return r.db.Close()
 }
 func (t *Turn) Event() <-chan Event { return t.events }
@@ -165,7 +151,7 @@ func validEffort(e string) bool {
 	}
 	return false
 }
-func apply(i *Info, s Settings) {
+func apply(i *Info, s settings) {
 	if s.Title != "" {
 		i.Title = s.Title
 	}
@@ -181,13 +167,20 @@ func apply(i *Info, s Settings) {
 		i.Effort = s.Effort
 	}
 }
-func (r *Runtime) Update(ctx context.Context, id string, s Settings) error {
-	return r.update(ctx, id, s, "")
-}
-func (r *Runtime) update(ctx context.Context, id string, s Settings, expected string) error {
+func (r *Runtime) update(ctx context.Context, id string, s settings, expected string) error {
 	if !validEffort(s.Effort) {
 		return errors.New("invalid effort")
 	}
+	r.mu.Lock()
+	if i, ok := r.drafts[id]; ok {
+		if expected == "" || expected == i.Title {
+			apply(&i, s)
+			r.drafts[id] = i
+		}
+		r.mu.Unlock()
+		return nil
+	}
+	r.mu.Unlock()
 	tx, e := r.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -235,14 +228,17 @@ func save(tx *sql.Tx, i Info) error {
 }
 
 // Draft reserves a session ID for clients that must expose it before the first prompt.
-func (r *Runtime) Draft() string {
+func (r *Runtime) Draft(i Info) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.drafts == nil {
-		r.drafts = map[string]bool{}
+	i.ID = newID()
+	i.Active = false
+	i.CreatedAt = time.Now().UnixNano()
+	if i.Title == "" {
+		i.Title = "New session"
 	}
-	id := newID()
-	r.drafts[id] = true
+	r.drafts[i.ID] = i
+	id := i.ID
 	return id
 }
 func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
@@ -259,15 +255,7 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 		return nil, ErrBusy
 	}
 	id := o.SessionID
-	fresh := id == ""
-	if o.DraftID != "" {
-		if !fresh || !r.drafts[o.DraftID] {
-			return nil, errors.New("invalid draft ID")
-		}
-		id = o.DraftID
-	} else if fresh {
-		id = newID()
-	}
+	i, fresh := r.drafts[id]
 	if r.active[id] != nil {
 		return nil, ErrBusy
 	}
@@ -285,17 +273,12 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	} else if e != sql.ErrNoRows {
 		return nil, e
 	}
-	i := Info{ID: id, CWD: o.CWD, Title: "New session", CreatedAt: time.Now().UnixNano()}
 	if !fresh {
 		i, e = lookup(tx, id)
 		if e != nil {
 			return nil, e
 		}
-		if o.CWD != "" && o.CWD != i.CWD {
-			return nil, errors.New("different session cwd")
-		}
 	}
-	apply(&i, Settings{Provider: o.Provider, Model: o.Model, Effort: o.Effort})
 	if i.Provider == "" || i.Model == "" {
 		return nil, errors.New("select provider and model first")
 	}
@@ -319,10 +302,7 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 	delete(r.drafts, id)
 	state := r.states[id]
 	if state == nil || state.count != len(hist) {
-		if state != nil {
-			state.vm.Close()
-		}
-		state = newRepl()
+		state = &repl{reset: true}
 		r.states[id] = state
 		if len(hist) > 0 {
 			t.pending = append(t.pending, Record{Role: "user", Text: "[REPL state has been reset. Previous variables and functions are unavailable. Conversation history is preserved.]"})
@@ -437,7 +417,7 @@ func (t *Turn) run() {
 	}
 	t.state.count = len(t.history)
 	t.state.call = CallContext{}
-	t.state.reg = nil
+
 	t.state.out.Reset()
 	if _, e := t.rt.db.Exec("DELETE FROM locks WHERE session=? AND owner=?", t.id, t.turn); e != nil {
 		err = fmt.Errorf("unlock: %w", e)

@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-// CompletionOptions selects a configured provider and model independently of any session.
-type CompletionOptions struct {
+// completionOptions selects a configured provider and model independently of any session.
+type completionOptions struct {
 	Images                          []string
 	Provider, Model, Effort, System string
 }
 
 // Complete returns one tool-free assistant response and per-request token usage.
-func (r *Runtime) Complete(ctx context.Context, prompt string, opts CompletionOptions) (string, Usage, error) {
+func (r *Runtime) complete(ctx context.Context, prompt string, opts completionOptions) (string, Usage, error) {
 	if !validEffort(opts.Effort) {
 		return "", Usage{}, errors.New("unsupported effort")
 	}

@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func request(ctx context.Context, p Provider, path string, payload any) (io.ReadCloser, error) {
+func request(ctx context.Context, p provider, path string, payload any) (io.ReadCloser, error) {
 	var data []byte
 	var err error
 	method := "GET"
@@ -62,7 +62,7 @@ func request(ctx context.Context, p Provider, path string, payload any) (io.Read
 	}
 	return resp.Body, nil
 }
-func Models(ctx context.Context, p Provider) ([]string, error) {
+func models(ctx context.Context, p provider) ([]string, error) {
 	var ids []string
 	for id := range p.Models {
 		ids = append(ids, id)
@@ -76,7 +76,7 @@ func Models(ctx context.Context, p Provider) ([]string, error) {
 	slices.Sort(ids)
 	return slices.Compact(ids), err
 }
-func discover(ctx context.Context, p Provider) ([]string, error) {
+func discover(ctx context.Context, p provider) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	b, err := request(ctx, p, "/models", nil)
@@ -95,10 +95,10 @@ func discover(ctx context.Context, p Provider) ([]string, error) {
 
 	return ids, nil
 }
-func generate(ctx context.Context, p Provider, i Info, system string, h []Record, emit func(string, string)) (Record, Usage, error) {
+func generate(ctx context.Context, p provider, i Info, system string, h []Record, emit func(string, string)) (Record, Usage, error) {
 	return sendStream(ctx, p, payload(p.Protocol, i, system, h, true), emit)
 }
-func streamAttempt(ctx context.Context, p Provider, body object, emit func(string, string)) (Record, Usage, error) {
+func streamAttempt(ctx context.Context, p provider, body object, emit func(string, string)) (Record, Usage, error) {
 	path := map[string]string{"chat": "/chat/completions", "messages": "/messages", "responses": "/responses"}[p.Protocol]
 	if path == "" {
 		return Record{}, Usage{}, errors.New("unsupported provider protocol")

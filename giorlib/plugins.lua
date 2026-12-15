@@ -1,39 +1,21 @@
-local files, modules = ...
-local refs, registrations, threads = {}, {}, {}
--- Keep stdout reserved for transports and TUI rendering.
-function print(...)
-  local a={}
-  for i=1,select('#',...) do a[i]=tostring(select(i,...)) end
+local exports,refs,commands={},{},{}
+local pending
+local function print(...)
+  local a={};for i=1,select('#',...) do a[i]=tostring(select(i,...)) end
   io.stderr:write(table.concat(a,'\t'),'\n')
 end
-local initializing = true
-local function register(kind,name,fn)
-  assert(initializing, 'registration outside package init')
-  assert(type(name)=='string' and #name>0 and type(fn)=='function')
-  local id = #refs+1
-  refs[id]=fn
-  registrations[#registrations+1]={kind=kind,name=name,id=id}
-  return id
-end
-local function pack(...)
-  local t={}
-  for i=1,select('#',...) do t[tostring(i)]=select(i,...) end
-  t.n=select('#',...)
-  return t
-end
-local function request(op,...)
-  local response=coroutine.yield({op=op,args=pack(...)})
-  if response.error then error(response.error,2) end
-  if response.values then
-    local out={}
-    for i=1,response.values.n do out[i]=response.values[tostring(i)] end
-    return table.unpack(out,1,response.values.n)
+local function initialize(pkg,files,methods)
+  local initializing=true
+  local registrations,functions={},{}
+  local function register(kind,name,fn)
+    assert(initializing,'registration outside package init')
+    assert(type(name)=='string' and #name>0 and type(fn)=='function')
+    local id=#refs+#functions+1
+    functions[#functions+1]=fn
+    local r={kind=kind,name=name,id=id}
+    registrations[#registrations+1]=r
+    return r
   end
-  return response.value
-end
-local function bind(op,name)
-  return function(...) return request(op,name,...) end
-end
 local g={session={},data={},provider={}}
 function g.fn(name,fn) register('fn',name,fn) end
 function g.on(name,fn) register('on',name,fn) end
@@ -47,47 +29,62 @@ function g.skill(s)
   assert(initializing and type(s.name)=='string' and type(s.body)=='string' and type(s.desc)=='string')
   registrations[#registrations+1]={kind='skill',name=s.name,desc=s.desc,body=s.body}
 end
-g.call=setmetatable({},{__index=function(_,key) return bind('call',key) end})
 for group,names in pairs({session={'get','list','update'},provider={'create','update','delete','list'},data={'get','list','update'}}) do
   for _,name in ipairs(names) do g[group][name]=bind('api',group..'.'..name) end
 end
 g.llm=bind('api','llm'); g.models=bind('api','models');g.log=bind('api','log')
-package.loaded.gior=g
-for name,methods in pairs(modules) do
-  local m={}
-  for _,method in ipairs(methods) do m[method]=bind('module',name..'.'..method) end
-  package.loaded[name]=m
-end
-local loading={}
-function require(name)
-  if package.loaded[name] then return package.loaded[name] end
-  assert(not loading[name],'cyclic require: '..name)
-  local path=name:gsub('%.','/')
-  local file=files[path..'.lua'] and path..'.lua' or path..'/init.lua'
-  assert(files[file],'module not found: '..name)
-  loading[name]=true
-  local result=assert(load(files[file],'@'..file,'t'))(name)
-  loading[name]=nil
-  package.loaded[name]=result==nil or result
-  return package.loaded[name]
-end
-function schedule(key,id,input)
-  if id==-1 then threads[key]=nil;return end
-  if id then
-    local fn=refs[id] or function()
-      assert(load(assert(files['init.lua'],'missing init.lua'),'@init.lua','t'))()
-      initializing=false
-      return registrations
+  function g.command(fn,o)
+    for _,k in ipairs{'ns','name','desc'} do
+      assert(type(o[k])=='string' and #o[k]>0,'missing command '..k)
     end
-    threads[key]=coroutine.create(function()
-      local a={};for i=1,input.n do a[i]=input[tostring(i)] end
-      return pack(fn(table.unpack(a,1,input.n)))
-    end)
+    local r=register('command',o.name,fn)
+    r.ns,r.desc=o.ns,o.desc
   end
-  local co=threads[key]
-  local ok,result=coroutine.resume(co,input)
-  if not ok then threads[key]=nil;error(result) end
-  if coroutine.status(co)=='dead' then threads[key]=nil;return {done=result} end
-  return result
+  function g.commands()
+    local out={}
+    for i,c in ipairs(commands) do out[i]=copy(c) end
+    return out
+  end
+  local client={}
+  for _,name in ipairs(methods) do client[name]=bind('module',name) end
+  local loaded={gior=g,client=client}
+  local env=copy(_G)
+  env._G,env.print,env.package,env._host=env,print,copy(package),nil
+  env.dispatch,env.schedule,env.commit=nil,nil,nil
+  env.package.loaded=loaded
+  local loading={}
+  function env.require(name)
+    if loaded[name]~=nil then return loaded[name] end
+    if not files[name] then
+      assert(exports[name]~=nil,'module not found: '..name)
+      return exports[name]
+    end
+    assert(not loading[name],'cyclic require: '..name)
+    loading[name]=true
+    local value=assert(load(files[name],'@'..pkg..'/'..name,'t',env))(name)
+    loading[name]=nil
+    if value==nil then value=true end
+    loaded[name]=value
+    return value
+  end
+  assert(files.init,'missing init')
+  local value=env.require('init')
+  initializing=false
+  pending=function()
+    exports[pkg]=value
+    for _,fn in ipairs(functions) do refs[#refs+1]=fn end
+    for _,r in ipairs(registrations) do
+      if r.kind=='command' then
+        local pos=#commands+1
+        for i,c in ipairs(commands) do if c.ns==r.ns and c.name==r.name then pos=i;break end end
+        commands[pos]={ns=r.ns,name=r.name,desc=r.desc,run=refs[r.id]}
+      end
+    end
+  end
+  return registrations
 end
-_host=nil
+function commit() pending(); pending=nil end
+function dispatch(id,...)
+  if id==0 then return initialize(...) end
+  return refs[id](...)
+end

@@ -21,8 +21,8 @@ func stringsOf(a []any) []string {
 	}
 	return out
 }
-func (r *Runtime) Models(ctx context.Context, name string) ([]any, object, error) {
-	ps, e := r.Providers(ctx)
+func (r *Runtime) models(ctx context.Context, name string) ([]any, object, error) {
+	ps, e := r.providers(ctx)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -37,7 +37,7 @@ func (r *Runtime) Models(ctx context.Context, name string) ([]any, object, error
 			continue
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); results[i].ids, results[i].err = Models(ctx, p) }()
+		go func() { defer wg.Done(); results[i].ids, results[i].err = models(ctx, p) }()
 	}
 	wg.Wait()
 	var out []any
@@ -69,12 +69,12 @@ func api(c CallContext, name string, a []any) (object, error) {
 	var e error
 	switch name {
 	case "data.get":
-		v, e = r.Data(ctx, k)
+		v, e = r.data(ctx, k)
 	case "data.update":
-		e = r.SetData(ctx, k, a[1])
+		e = r.setData(ctx, k, a[1])
 	case "data.list":
 		var keys []string
-		keys, e = r.Keys(ctx)
+		keys, e = r.keys(ctx)
 		var out []any
 		for _, s := range keys {
 			out = append(out, s)
@@ -87,13 +87,9 @@ func api(c CallContext, name string, a []any) (object, error) {
 		if k == "" {
 			break
 		}
-		var raw string
-		var active bool
-		e = r.db.QueryRowContext(ctx, "SELECT data, EXISTS(SELECT 1 FROM locks WHERE session=id) FROM sessions WHERE id=?", k).Scan(&raw, &active)
-		if e == nil {
-			var s Info
-			e = json.Unmarshal([]byte(raw), &s)
-			s.Active = active
+		s, err := r.info(ctx, k)
+		e = err
+		if err == nil {
 			v = infoTable(s)
 		}
 	case "session.update":
@@ -101,7 +97,7 @@ func api(c CallContext, name string, a []any) (object, error) {
 		if id == "" {
 			id = i.ID
 		}
-		e = r.update(ctx, id, Settings{Provider: str(m["provider"]), Model: str(m["model"]), Effort: str(m["effort"]), Title: str(m["title"])}, str(m["if_title"]))
+		e = r.update(ctx, id, settings{Provider: str(m["provider"]), Model: str(m["model"]), Effort: str(m["effort"]), Title: str(m["title"])}, str(m["if_title"]))
 	case "session.list":
 		var rows []Info
 		rows, e = r.Sessions(ctx)
@@ -113,11 +109,11 @@ func api(c CallContext, name string, a []any) (object, error) {
 		}
 		v = out
 	case "models":
-		models, errs, err := r.Models(ctx, k)
+		models, errs, err := r.models(ctx, k)
 		return pack([]any{models, errs}), err
 	case "provider.list":
-		var ps []Provider
-		ps, e = r.Providers(ctx)
+		var ps []provider
+		ps, e = r.providers(ctx)
 		var out []any
 		for _, p := range ps {
 			models := object{}
@@ -128,9 +124,9 @@ func api(c CallContext, name string, a []any) (object, error) {
 		}
 		v = out
 	case "provider.delete":
-		e = r.DeleteProvider(ctx, k)
+		e = r.deleteProvider(ctx, k)
 	case "provider.create", "provider.update":
-		p := Provider{Name: str(m["name"]), Protocol: str(m["protocol"]), URL: str(m["url"]), Key: str(m["key"])}
+		p := provider{Name: str(m["name"]), Protocol: str(m["protocol"]), URL: str(m["url"]), Key: str(m["key"])}
 		if name == "provider.update" {
 			old, err := lookupProvider(ctx, r.db, p.Name)
 			if err != nil {
@@ -151,10 +147,10 @@ func api(c CallContext, name string, a []any) (object, error) {
 			}
 		}
 		if e = providerOptions(&p, m); e == nil {
-			e = r.SaveProvider(ctx, p)
+			e = r.saveProvider(ctx, p)
 		}
 	case "llm":
-		text, u, err := r.Complete(ctx, str(m["prompt"]), CompletionOptions{Images: stringsOf(items(m["images"])), Model: first(str(m["model"]), i.Model), Provider: first(str(m["provider"]), i.Provider), Effort: first(str(m["effort"]), i.Effort), System: str(m["system"])})
+		text, u, err := r.complete(ctx, str(m["prompt"]), completionOptions{Images: stringsOf(items(m["images"])), Model: first(str(m["model"]), i.Model), Provider: first(str(m["provider"]), i.Provider), Effort: first(str(m["effort"]), i.Effort), System: str(m["system"])})
 		return pack([]any{text, usageTable(u)}), err
 	case "log":
 		r.report(fmt.Errorf("%s: %s", c.Package, k))
@@ -169,7 +165,7 @@ func first(a, b string) string {
 	}
 	return b
 }
-func providerOptions(p *Provider, m object) error {
+func providerOptions(p *provider, m object) error {
 	if d, ok := m["discover"]; ok {
 		v, ok := d.(bool)
 		if !ok {
@@ -233,4 +229,20 @@ func providerOptions(p *Provider, m object) error {
 		}
 	}
 	return nil
+}
+func (r *Runtime) info(ctx context.Context, id string) (Info, error) {
+	r.mu.Lock()
+	s, ok := r.drafts[id]
+	r.mu.Unlock()
+	if ok {
+		return s, nil
+	}
+	var raw []byte
+	var active bool
+	err := r.db.QueryRowContext(ctx, "SELECT data, EXISTS(SELECT 1 FROM locks WHERE session=id) FROM sessions WHERE id=?", id).Scan(&raw, &active)
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+		s.Active = active
+	}
+	return s, err
 }

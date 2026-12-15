@@ -20,10 +20,9 @@ var bootstrap string
 //go:embed repl.lua
 var sandbox string
 
-type Package struct {
-	Name  string
-	Files map[string][]byte
-}
+//go:embed scheduler.lua
+var scheduler string
+
 type CallContext struct {
 	depth   int
 	Context context.Context
@@ -35,12 +34,11 @@ type CallContext struct {
 type Module map[string]func(CallContext, []any) (any, error)
 type binding struct {
 	p  *machine
-	id int64
+	id any
 }
 type machine struct {
 	name string
-	vm   *lua.VM
-	mu   sync.Mutex
+	*engine
 	tail chan struct{}
 	reg  *registry
 }
@@ -48,7 +46,8 @@ type registry struct {
 	rt                      *Runtime
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	modules                 map[string]Module
+	engine                  *engine
+	commands                []Command
 	machines                []*machine
 	hooks                   map[string][]binding
 	functions, instructions map[string]binding
@@ -63,69 +62,101 @@ func (r *Runtime) report(e error) {
 		r.diagnostic(e)
 	}
 }
-func (r *Runtime) build(ctx context.Context, o ReloadOptions, strict bool) (*registry, error) {
-	g := &registry{rt: r, modules: o.Modules, hooks: map[string][]binding{}, functions: map[string]binding{}, instructions: map[string]binding{}, skills: map[string]object{}}
+
+type engine struct {
+	vm *lua.VM
+	mu sync.Mutex
+}
+
+func newEngine(src string) *engine {
+	e := &engine{vm: lua.New(nil)}
+	if err := e.vm.Exec(context.Background(), scheduler+"\n"+src); err != nil {
+		panic(err)
+	}
+	return e
+}
+func (r *Runtime) newRegistry() *registry {
+	g := &registry{rt: r, engine: newEngine(bootstrap), hooks: map[string][]binding{}, functions: map[string]binding{}, instructions: map[string]binding{}, skills: map[string]object{}}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
-	mods := object{}
-	for key, m := range o.Modules {
-		var keys []any
-		for name := range m {
-			keys = append(keys, name)
-		}
-		mods[key] = keys
+	return g
+}
+func (r *Runtime) Load(ctx context.Context, name string, modules map[string]string) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return ErrClosed
 	}
-	seen := map[string]bool{}
-	for _, pkg := range o.Packages {
-		if seen[pkg.Name] {
-			g.dispose()
-			return nil, fmt.Errorf("duplicate package %q", pkg.Name)
-		}
-		seen[pkg.Name] = true
-		p := &machine{name: pkg.Name, vm: lua.New(nil), reg: g, tail: make(chan struct{})}
-		close(p.tail)
-		files := object{}
-		for k, v := range pkg.Files {
-			files[k] = string(v)
-		}
-		_, e := p.vm.Run(ctx, bootstrap, files, mods)
-		var result object
-		if e == nil {
-			result, e = (binding{p, 0}).invoke(CallContext{Context: ctx, Runtime: r}, nil)
-		}
-		if e != nil {
-			p.vm.Close()
-			e = fmt.Errorf("%s: %w", pkg.Name, e)
-			if strict || ctx.Err() != nil {
-				g.dispose()
-				return nil, e
-			}
-			r.report(e)
-			continue
-		}
-		g.machines = append(g.machines, p)
-		for _, x := range items(result["1"]) {
-			a := obj(x)
-			name := str(a["name"])
-			id, _ := a["id"].(int64)
-			b := binding{p, id}
-			switch a["kind"] {
-			case "on":
-				g.hooks[name] = append(g.hooks[name], b)
-			case "fn":
-				g.functions[name] = b
-			case "instruction":
-				if !slices.Contains(g.order, name) {
-					g.order = append(g.order, name)
-				}
-				g.instructions[name] = b
-			case "remove":
-				delete(g.instructions, name)
-			case "skill":
-				g.skills[name] = a
-			}
+	if r.loading || len(r.active) > 0 || len(r.queue) > 0 {
+		r.mu.Unlock()
+		return ErrBusy
+	}
+	r.loading = true
+	g := r.registry
+	r.mu.Unlock()
+	defer func() { r.mu.Lock(); r.loading = false; r.mu.Unlock() }()
+	if name == "" {
+		return errors.New("empty package name")
+	}
+	for _, m := range g.machines {
+		if m.name == name {
+			return fmt.Errorf("duplicate package %q", name)
 		}
 	}
-	return g, nil
+	files := object{}
+	for k, v := range modules {
+		files[k] = v
+	}
+	var keys []any
+	for k := range r.client {
+		keys = append(keys, k)
+	}
+	p := &machine{name: name, engine: g.engine, reg: g, tail: make(chan struct{})}
+	close(p.tail)
+	result, err := (binding{p, 0}).invoke(CallContext{Context: ctx, Runtime: r}, []any{name, files, keys})
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err = p.vm.Exec(context.Background(), "commit()"); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.machines = append(g.machines, p)
+	for _, x := range items(result["1"]) {
+		a := obj(x)
+		name := str(a["name"])
+		id, _ := a["id"].(int64)
+		b := binding{p, id}
+		switch a["kind"] {
+		case "command":
+			cmd := Command{NS: str(a["ns"]), Name: name, Desc: str(a["desc"]), b: b}
+			idx := slices.IndexFunc(g.commands, func(x Command) bool { return x.NS == cmd.NS && x.Name == cmd.Name })
+			if idx < 0 {
+				g.commands = append(g.commands, cmd)
+			} else {
+				g.commands[idx] = cmd
+			}
+		case "on":
+			g.hooks[name] = append(g.hooks[name], b)
+		case "fn":
+			g.functions[name] = b
+		case "instruction":
+			if !slices.Contains(g.order, name) {
+				g.order = append(g.order, name)
+			}
+			g.instructions[name] = b
+		case "remove":
+			delete(g.instructions, name)
+		case "skill":
+			g.skills[name] = a
+		}
+	}
+	return nil
 }
 func pack(a []any) object {
 	m := object{"n": len(a)}
@@ -190,10 +221,24 @@ func (p *machine) service(c CallContext, op string, args []any) (out object) {
 	var err error
 	switch op {
 	case "call":
-		out["values"], err = p.reg.functions[name].invoke(c, a)
+		out["values"], err = c.Runtime.registry.functions[name].invoke(c, a)
 	case "module":
-		mod, k, _ := strings.Cut(name, ".")
-		out["value"], err = p.reg.modules[mod][k](c, a)
+		out["value"], err = c.Runtime.client[name](c, a)
+	case "json":
+		var data []byte
+		data, err = json.Marshal(a[0])
+		out["value"] = string(data)
+	case "print":
+		line := fmt.Sprintln(a[0])
+		c.Turn.state.out.WriteString(line)
+		c.Turn.emit("tool.output.delta", line)
+	case "skill":
+		if v := c.Runtime.registry.skills[str(a[0])]; v != nil {
+			c.Turn.emit("skill.read", str(a[0]))
+			out["value"] = v["body"]
+		} else {
+			err = errors.New("unknown skill")
+		}
 	case "api":
 		out["values"], err = api(c, name, a)
 	default:
@@ -253,9 +298,7 @@ func (g *registry) dispose() {
 		for _, p := range g.machines {
 			<-p.tail
 		}
-		for _, p := range g.machines {
-			p.vm.Close()
-		}
+		g.engine.vm.Close()
 		close(done)
 	}()
 	select {
@@ -263,47 +306,20 @@ func (g *registry) dispose() {
 	case <-time.After(500 * time.Millisecond):
 	}
 	g.cancel()
+	<-done
 }
 
 type repl struct {
-	vm     *lua.VM
 	system string
 	count  int
 	out    strings.Builder
 	call   CallContext
-	reg    *registry
+	reset  bool
 }
 
-func newRepl() *repl {
-	s := &repl{}
-	s.vm = lua.New(func(ctx context.Context, a []any) (any, error) {
-		switch a[0] {
-		case "call":
-			return s.reg.functions[str(a[1])].invoke(s.call, a[2:])
-		case "json":
-			v, e := json.Marshal(a[1])
-			return string(v), e
-		case "print":
-			line := fmt.Sprintln(a[1])
-			s.out.WriteString(line)
-			s.call.Turn.emit("tool.output.delta", line)
-		case "skill":
-			if v := s.reg.skills[str(a[1])]; v != nil {
-				s.call.Turn.emit("skill.read", str(a[1]))
-				return v["body"], nil
-			}
-			return nil, errors.New("unknown skill")
-		}
-		return nil, nil
-	})
-	if e := s.vm.Exec(context.Background(), sandbox); e != nil {
-		panic(e)
-	}
-	return s
-}
 func (s *repl) prepare(t *Turn) error {
 	g := t.rt.registry
-	s.reg = g
+
 	i := t.info
 	s.call = CallContext{Context: t.ctx, Runtime: t.rt, Turn: t, Session: &i}
 	var parts, skills []string
@@ -330,7 +346,11 @@ func (s *repl) prepare(t *Turn) error {
 	for n := range g.functions {
 		names = append(names, n)
 	}
-	_, err := s.vm.Run(t.ctx, "_refresh(...)", names)
+	v := t.rt.agent
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	_, err := v.vm.Run(t.ctx, "refresh(...)", t.id, names, s.reset)
+	s.reset = err != nil
 	return err
 }
 func (s *repl) execute(t *Turn, c Call) Record {
@@ -338,7 +358,7 @@ func (s *repl) execute(t *Turn, c Call) Record {
 	var args struct{ Code string }
 	e := json.Unmarshal([]byte(c.Arguments), &args)
 	if e == nil {
-		e = s.vm.Exec(t.ctx, args.Code)
+		_, e = (binding{&machine{engine: t.rt.agent}, t.id}).invoke(s.call, []any{args.Code})
 	}
 	if e != nil {
 		fmt.Fprintln(&s.out, "Lua error:", e)

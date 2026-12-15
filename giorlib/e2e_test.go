@@ -1,6 +1,6 @@
 //go:build live
 
-package giorlib_test
+package giorlib
 
 import (
 	"bytes"
@@ -18,11 +18,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	. "github.com/ethanhamilthon/gior/giorlib"
 )
 
-func liveSettings(t *testing.T) (Provider, TurnOptions) {
+func liveSettings(t *testing.T) (provider, Info) {
 	t.Helper()
 	required := func(name string) string {
 		t.Helper()
@@ -32,13 +30,13 @@ func liveSettings(t *testing.T) (Provider, TurnOptions) {
 		}
 		return value
 	}
-	p := Provider{
+	p := provider{
 		Name:     required("GIORLIB_E2E_NAME"),
 		Protocol: required("GIORLIB_E2E_PROTO"),
 		URL:      strings.TrimRight(required("GIORLIB_E2E_BASE"), "/"),
 		Key:      required("GIORLIB_E2E_KEY"),
 	}
-	return p, TurnOptions{Provider: p.Name, Model: required("GIORLIB_E2E_MODEL"), Effort: os.Getenv("GIORLIB_E2E_EFFORT")}
+	return p, Info{Provider: p.Name, Model: required("GIORLIB_E2E_MODEL"), Effort: os.Getenv("GIORLIB_E2E_EFFORT")}
 }
 
 func check(t *testing.T, err error) {
@@ -58,8 +56,8 @@ func require(t *testing.T, ok bool, message string) {
 type fixture struct {
 	ctx  context.Context
 	db   string
-	p    Provider
-	opts TurnOptions
+	p    provider
+	opts Info
 }
 
 func setup(t *testing.T) fixture {
@@ -148,13 +146,13 @@ func TestLiveE2E(t *testing.T) {
 	f := setup(t)
 	ctx := f.ctx
 	r := f.open(t)
-	check(t, r.SaveProvider(ctx, f.p))
-	ps, err := r.Providers(ctx)
+	check(t, r.saveProvider(ctx, f.p))
+	ps, err := r.providers(ctx)
 	check(t, err)
-	require(t, len(ps) == 1 && ps[0] == f.p, "provider round trip failed")
-	ids, err := Models(ctx, f.p)
+	require(t, len(ps) == 1 && reflect.DeepEqual(ps[0], f.p), "provider round trip failed")
+	ids, err := models(ctx, f.p)
 	require(t, err == nil && len(ids) > 0, "provider model discovery failed")
-	models, failures, err := r.Models(ctx, f.p.Name)
+	models, failures, err := r.models(ctx, f.p.Name)
 	check(t, err)
 	require(t, len(failures) == 0 && len(models) > 0, "runtime model discovery failed")
 	for _, row := range models {
@@ -170,13 +168,13 @@ func TestLiveE2E(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	check(t, png.Encode(&buf, img))
-	o := CompletionOptions{Provider: f.p.Name, Model: f.opts.Model, Effort: f.opts.Effort, System: "Identify the RGB primary color in the image. Answer with only RED, GREEN, or BLUE.", Images: []string{base64.StdEncoding.EncodeToString(buf.Bytes())}}
-	answer, u, err := r.Complete(ctx, "What color fills this image?", o)
+	o := completionOptions{Provider: f.p.Name, Model: f.opts.Model, Effort: f.opts.Effort, System: "Identify the RGB primary color in the image. Answer with only RED, GREEN, or BLUE.", Images: []string{base64.StdEncoding.EncodeToString(buf.Bytes())}}
+	answer, u, err := r.complete(ctx, "What color fills this image?", o)
 	check(t, err)
 	require(t, strings.TrimSpace(answer) == "GREEN", "wrong RGB primary color")
 	require(t, u.Input > 0 && u.Output > 0, "missing vision token usage")
 	for _, in := range []Input{{}, {Images: []string{"!"}}, {Images: []string{"YWJj"}}, {Images: []string{strings.Repeat("A", 3<<20)}}} {
-		bad := f.opts
+		bad := TurnOptions{SessionID: r.Draft(f.opts)}
 		bad.Input = in
 		_, err = r.Turn(ctx, bad)
 		require(t, err != nil, "invalid input accepted")
@@ -184,36 +182,33 @@ func TestLiveE2E(t *testing.T) {
 	rows, err := r.Sessions(ctx)
 	check(t, err)
 	require(t, len(rows) == 0, "completion or rejected input created a session")
-	data, err := DecodeJSON(`{"items":[true,"abc",42]}`)
+	data, err := decodeJSON(`{"items":[true,"abc",42]}`)
 	check(t, err)
-	check(t, r.SetData(ctx, "persist", data))
-	opts := f.opts
-	opts.DraftID = r.Draft()
+	check(t, r.setData(ctx, "persist", data))
+	opts := TurnOptions{SessionID: r.Draft(f.opts)}
 	token := rand.Text()[:10]
 	opts.Input.Text = "Remember this code: " + token + ". No tools. Reply only OK."
 	turn, err := r.Turn(ctx, opts)
 	check(t, err)
 	id := turn.SessionID()
-	require(t, id == opts.DraftID, "draft ID changed")
+	require(t, id == opts.SessionID, "draft ID changed")
 	first := finish(t, ctx, r, turn, "OK", 1)
 	require(t, len(first.Records) == 2 && first.Records[0].Text == opts.Input.Text, "unexpected initial history")
-	_, err = r.Turn(ctx, opts)
-	require(t, err != nil, "draft reused")
-	check(t, r.Update(ctx, id, Settings{Title: "saved"}))
+	check(t, r.update(ctx, id, settings{Title: "saved"}, ""))
 	check(t, r.Close())
-	require(t, errors.Is(r.Reload(ctx, ReloadOptions{}), ErrClosed), "closed runtime accepted reload")
+	require(t, errors.Is(r.Unload(), ErrClosed), "closed runtime accepted reload")
 	r = f.open(t)
 	rows, err = r.Sessions(ctx)
 	check(t, err)
-	require(t, len(rows) == 1 && rows[0].ID == id && rows[0].Title == "saved" && rows[0].Model == opts.Model, "lost session settings")
-	stored, err := r.Data(ctx, "persist")
+	require(t, len(rows) == 1 && rows[0].ID == id && rows[0].Title == "saved" && rows[0].Model == f.opts.Model, "lost session settings")
+	stored, err := r.data(ctx, "persist")
 	check(t, err)
 	require(t, reflect.DeepEqual(stored, data), "lost JSON data")
-	keys, err := r.Keys(ctx)
+	keys, err := r.keys(ctx)
 	check(t, err)
 	require(t, slices.Equal(keys, []string{"persist"}), "unexpected data keys")
-	check(t, r.SetData(ctx, "persist", nil))
-	stored, err = r.Data(ctx, "persist")
+	check(t, r.setData(ctx, "persist", nil))
+	stored, err = r.data(ctx, "persist")
 	check(t, err)
 	require(t, stored == nil, "key not deleted")
 	resume := TurnOptions{SessionID: id, Input: Input{Text: "No tools. Return only the exact code I asked you to remember."}}
@@ -222,7 +217,7 @@ func TestLiveE2E(t *testing.T) {
 	second := finish(t, ctx, r, turn, token, 1)
 	require(t, len(second.Records) == 5 && reflect.DeepEqual(second.Records[:2], first.Records) && strings.Contains(second.Records[2].Text, "REPL state has been reset") && second.Info.Usage.Input > first.Info.Usage.Input, "resume lost history, reset notice or usage")
 	exercisePlugins(t, f, r, id)
-	check(t, r.DeleteProvider(ctx, f.p.Name))
+	check(t, r.deleteProvider(ctx, f.p.Name))
 	turn, err = r.Turn(ctx, resume)
 	check(t, err)
 	var failed, reported bool
@@ -240,12 +235,12 @@ func TestLiveE2E(t *testing.T) {
 // Both packages run in the same runtime as the resumed session. The only Go
 // bridge supplies a fresh challenge and steers while the Lua call is suspended.
 const workflow = `
-local g, host = require('gior'), require('probe')
+local g, host = require('gior'), require('client')
 local version = require('lib.version')
 g.skill{name='badge', desc='Verification badge', body='verified'}
 g.instruction('workflow',function() return 'Use the Lua tool when asked. Run exactly the code provided.' end)
 g.fn('verify',function(badge)
-  assert(badge=='verified' and g.call.decorate(badge)=='[verified]')
+  assert(badge=='verified' and require('formatter').decorate(badge)=='[verified]')
   local s=g.session.get()
   assert(s.active and g.session.list()[1].id==s.id)
   g.session.update{title='verified'}
@@ -297,19 +292,19 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 				return nil, errors.New("session lock not enforced")
 			}
 		}
-		if !errors.Is(r.Reload(c.Context, ReloadOptions{}), ErrBusy) {
+		if !errors.Is(r.Unload(), ErrBusy) {
 			return nil, errors.New("reload while active")
 		}
 		return code, c.Turn.Steer(Input{Text: follow})
 	}
-	files := map[string][]byte{"init.lua": []byte(workflow), "lib/version.lua": []byte(`return 'old'`)}
-	plugins := ReloadOptions{Modules: map[string]Module{"probe": {"challenge": challenge}}, Packages: []Package{
-		{Name: "formatter", Files: map[string][]byte{"init.lua": []byte(`require('gior').fn('decorate',function(x) return '['..x..']' end)`)}},
-		{Name: "workflow", Files: files},
-	}}
-	check(t, r.Initialize(ctx, plugins))
-	bad := ReloadOptions{Packages: []Package{{Name: "broken", Files: map[string][]byte{"init.lua": []byte(`error('reject this reload')`)}}}}
-	require(t, r.Reload(ctx, bad) != nil, "broken package accepted")
+	r.client = Module{"challenge": challenge}
+	files := map[string]string{"init": workflow, "lib.version": `return 'old'`}
+	loadPlugins := func() {
+		check(t, r.Load(ctx, "formatter", map[string]string{"init": `return {decorate=function(x) return '['..x..']' end}`}))
+		check(t, r.Load(ctx, "workflow", files))
+	}
+	loadPlugins()
+	require(t, r.Load(ctx, "broken", map[string]string{"init": `error('reject')`}) != nil, "broken package accepted")
 	opts := TurnOptions{SessionID: id, Input: Input{Text: `Run this exact Lua code once, then return just the printed code: saved=verify(skill("badge")); print(saved)`}}
 	turn, err := r.Turn(ctx, opts)
 	check(t, err)
@@ -317,13 +312,14 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	require(t, len(s.Records) >= 5 && s.Info.Title == "verified", "plugin session update failed")
 	tail := s.Records[len(s.Records)-5:]
 	require(t, len(tail[1].Calls) == 1 && tail[2].Role == "tool" && tail[2].CallID == tail[1].Calls[0].ID && strings.TrimSpace(tail[2].Text) == code && tail[3].Text == follow, "tool result or steering lost")
-	proof, err := peer.Data(ctx, "proof")
+	proof, err := peer.data(ctx, "proof")
 	check(t, err)
 	require(t, proof == code, "missing plugin write")
 	// Reload drains old hook queues. Reading after the barrier avoids sleeps.
-	files["lib/version.lua"] = []byte(`return 'new'`)
-	check(t, r.Reload(ctx, plugins))
-	events, err := peer.Data(ctx, "events")
+	files["lib.version"] = `return 'new'`
+	check(t, r.Unload())
+	loadPlugins()
+	events, err := peer.data(ctx, "events")
 	check(t, err)
 	require(t, events == "turn.started,prompt,step.started,tool.started,tool.finished,step.finished,prompt,step.started,step.finished,turn.finished", "plugin hook order mismatch")
 	opts.Input.Text = `Run exactly this Lua code once: print(version()..saved). Reply only with its output.`
@@ -331,7 +327,7 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	check(t, err)
 	s = finish(t, ctx, r, turn, "new"+code, 2)
 	require(t, strings.TrimSpace(s.Records[len(s.Records)-2].Text) == "new"+code, "reload lost REPL state or reused stale module")
-	check(t, r.Reload(ctx, ReloadOptions{}))
+	check(t, r.Unload())
 	opts.Input.Text = "Reply OK"
 	turn, err = r.Turn(ctx, opts)
 	check(t, err)

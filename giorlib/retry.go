@@ -36,10 +36,10 @@ func providerFailure(v object) error {
 	}
 	return err
 }
-func sendStream(ctx context.Context, p Provider, body object, emit func(string, string)) (Record, Usage, error) {
+func sendStream(ctx context.Context, p provider, body object, emit func(string, string)) (Record, Usage, error) {
 	return retryStream(ctx, p, body, emit, time.After)
 }
-func retryStream(ctx context.Context, p Provider, body object, emit func(string, string), after func(time.Duration) <-chan time.Time) (Record, Usage, error) {
+func retryStream(ctx context.Context, p provider, body object, emit func(string, string), after func(time.Duration) <-chan time.Time) (Record, Usage, error) {
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return Record{}, Usage{}, ctx.Err()
