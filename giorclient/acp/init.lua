@@ -1,14 +1,7 @@
 local shared=require('__builtin-client')
 local g,client=require('gior'),require('client')
--- Only use manual context limits, never values from the discovery cache.
-local limits={}
-for _,p in ipairs(g.provider.list()) do
-  for id,m in pairs(p.models or {}) do
-    if m.context then limits[#limits+1]={provider=p.name,id=id,context=m.context} end
-  end
-end
 local models=shared.models()
-client.acp_settings(shared.efforts,#models>0 and models or nil,#limits>0 and limits or nil)
+client.acp_settings(shared.efforts,#models>0 and models or nil)
 g.command(function() g.session.update(client.acp_settings()) end,
           {ns='__builtin',name='acp-config',desc='Apply ACP session settings'})
 g.command(function()

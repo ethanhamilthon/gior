@@ -13,7 +13,6 @@ import (
 
 type model struct {
 	Provider, ID, Name string
-	Context            int
 }
 
 //go:embed init.lua
@@ -21,10 +20,10 @@ var initLua string
 
 // The request loop serializes configuration commands.
 type catalog struct {
-	models, limits []model
-	efforts        []string
-	apply          g.Command
-	patch          object
+	models  []model
+	efforts []string
+	apply   g.Command
+	patch   object
 }
 
 func (m model) key() string { return url.PathEscape(m.Provider) + "/" + m.ID }
@@ -36,7 +35,7 @@ func (c *catalog) bind(mod g.Module) {
 		if len(a) == 0 {
 			return c.patch, nil
 		}
-		for idx, dst := range []any{&c.efforts, &c.models, &c.limits} {
+		for idx, dst := range []any{&c.efforts, &c.models} {
 			if idx >= len(a) || a[idx] == nil {
 				continue
 			}
@@ -119,13 +118,10 @@ func (c *catalog) set(i g.Info, id, value string) error {
 	defer func() { c.patch = nil }()
 	return c.apply.Run(i.ID).Wait()
 }
-func (c *catalog) usage(i g.Info) object {
-	size := 1_000_000
-	for _, m := range c.limits {
-		if m.Provider == i.Provider && m.ID == i.Model && m.Context > 0 {
-			size = m.Context
-			break
-		}
+func usage(c *client.Client, i g.Info) object {
+	size := c.ModelInfo(i).Context
+	if size <= 0 {
+		size = 1_000_000
 	}
 	return object{"sessionUpdate": "usage_update", "used": i.Usage.Context, "size": size}
 }

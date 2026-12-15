@@ -65,7 +65,7 @@ func TestMidTurnModelChange(t *testing.T) {
 		if n == 1 {
 			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"id":"call","function":{"name":"lua","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", encoded(object{"code": "switch_model()"}))
 		} else {
-			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100000,"completion_tokens":10000}}`+"\n\n")
 		}
 	}))
 	defer server.Close()
@@ -75,7 +75,9 @@ func TestMidTurnModelChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if err := r.saveProvider(ctx, provider{Name: "test", Protocol: "chat", URL: server.URL}); err != nil {
+	if err := r.saveProvider(ctx, provider{Name: "test", Protocol: "chat", URL: server.URL, Models: map[string]object{
+		"first": {"price": object{"input": 2, "output": 5}}, "second": {"price": object{"input": 4, "output": 10}},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Load(ctx, "switch", map[string]string{"init": `
@@ -97,6 +99,10 @@ g.fn('switch_model',function() g.session.update{model='second'} end)`}); err != 
 		if requests.Load() != want {
 			t.Fatalf("expected %d requests, got %d", want, requests.Load())
 		}
+	}
+	snapshot, err := r.Session(ctx, id)
+	if err != nil || !snapshot.Info.Usage.HasCost || snapshot.Info.Usage.CostUSD != 0.75 {
+		t.Fatalf("unexpected cost after switch: %+v, %v", snapshot.Info.Usage, err)
 	}
 }
 func TestStepPrices(t *testing.T) {

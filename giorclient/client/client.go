@@ -37,6 +37,7 @@ type Client struct {
 	trust      any
 	defaults   g.Info
 	skills     map[string]skill
+	metadata   map[[2]string]ModelInfo
 }
 
 func names(dir string) ([]string, error) {
@@ -107,6 +108,25 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	c := &Client{Options: o}
 	mod := common(o)
 	c.skillModule(mod)
+	mod["set_model_info"] = func(cc g.CallContext, args []any) (any, error) {
+		if cc.Package != "__builtin-model-info" {
+			return nil, fmt.Errorf("reserved callback")
+		}
+		models := map[[2]string]ModelInfo{}
+		rows, _ := args[0].([]any)
+		for _, row := range rows {
+			m := row.(map[string]any)
+			provider := m["provider"].(string)
+			id := m["id"].(string)
+			size, _ := m["context"].(float64)
+			priced, _ := m["priced"].(bool)
+			models[[2]string{provider, id}] = ModelInfo{Context: int(size), Priced: priced}
+		}
+		c.mu.Lock()
+		c.metadata = models
+		c.mu.Unlock()
+		return nil, nil
+	}
 	for k, v := range o.Module {
 		mod[k] = v
 	}
@@ -177,6 +197,11 @@ func (c *Client) load(ctx context.Context, decision *bool) error {
 	}
 	if !o.NoPlugins {
 		if err := c.loadPlugins(ctx); err != nil {
+			return err
+		}
+	}
+	if o.Mode == "tui" || o.Mode == "acp" {
+		if err := c.Load(ctx, "__builtin-model-info", map[string]string{"init": builtin["commands.metadata"]}); err != nil {
 			return err
 		}
 	}
@@ -316,4 +341,16 @@ func (c *Client) Refresh(ctx context.Context) {
 		}
 		c.mu.Unlock()
 	}
+}
+
+// ModelInfo contains only explicit settings, independent of discovery caches.
+type ModelInfo struct {
+	Context int
+	Priced  bool
+}
+
+func (c *Client) ModelInfo(i g.Info) ModelInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.metadata[[2]string{i.Provider, i.Model}]
 }

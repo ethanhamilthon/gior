@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"strconv"
 	"strings"
@@ -197,7 +198,7 @@ func formatElapsed(d time.Duration) string {
 func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
 }
-func (t tokens) footer(info g.Info, w int) string {
+func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
 	model := flat(info.Model)
 	if model != "" {
 		effort := flat(info.Effort)
@@ -210,6 +211,26 @@ func (t tokens) footer(info g.Info, w int) string {
 	cache := cachePercent(u.Cached, u.CacheBase) + "/" + cachePercent(u.LastCached, u.LastCacheBase)
 	stats := "↑" + usageValue(u.Input) + " ↓" + usageValue(u.Output) + " C" + cache + " CTX" + usageValue(u.Context)
 
+	base := stats
+	if meta.Context > 0 {
+		limit := usageValue(meta.Context)
+		if meta.Context%1_000_000 == 0 {
+			limit = strconv.Itoa(meta.Context/1_000_000) + "M"
+		} else if meta.Context%1000 == 0 {
+			limit = strconv.Itoa(meta.Context/1000) + "K"
+		}
+		stats += "/" + limit
+	}
+	if meta.Priced && u.HasCost {
+		prefix := " $"
+		if u.PartialCost {
+			prefix = " ≥$"
+		}
+		stats += fmt.Sprintf("%s%.3f", prefix, u.CostUSD)
+	}
+	if ansi.StringWidth(stats) > w {
+		stats = base
+	}
 	if ansi.StringWidth(stats) > w {
 		stats = ""
 	}
@@ -412,13 +433,15 @@ func (m *ui) layout() ([]string, int) {
 	lines = append(lines, menu...)
 	if bar > 0 {
 		var info g.Info
+		var meta client.ModelInfo
 		if m.a != nil {
 			info = m.a.Info()
+			meta = m.a.ModelInfo(info)
 		}
 		if m.stepUsage != nil {
 			info.Usage = *m.stepUsage
 		}
-		lines = append(lines, t.footer(info, w))
+		lines = append(lines, t.footer(info, meta, w))
 	}
 	return lines, max(1, min(col+2, m.width))
 }

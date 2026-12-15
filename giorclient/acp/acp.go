@@ -128,7 +128,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				e = reply(object{"configOptions": cat.options(snapshot.Info)}, err)
 				if err == nil && e == nil {
 					sessions[sid] = snapshot.Info
-					e = stream.emit(cat.usage(snapshot.Info))
+					e = stream.emit(usage(c, snapshot.Info))
 				}
 			}
 		case "initialize":
@@ -188,7 +188,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			if e == nil {
 				e = stream.emit(object{"sessionUpdate": "available_commands_update", "availableCommands": available})
 				if e == nil {
-					e = stream.emit(cat.usage(sessions[sid]))
+					e = stream.emit(usage(c, sessions[sid]))
 				}
 			}
 		case "session/cancel":
@@ -253,7 +253,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					case "step.finished":
 						if ev.Usage != nil {
 							i.Usage = *ev.Usage
-							if err := stream.emit(cat.usage(i)); err != nil {
+							if err := stream.emit(usage(c, i)); err != nil {
 								failure = err
 								t.Stop()
 							}
