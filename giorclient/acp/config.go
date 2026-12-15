@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"github.com/ethanhamilthon/gior/giorclient/client"
@@ -10,12 +11,15 @@ import (
 	"slices"
 )
 
-// The request loop owns the catalog and serializes config changes. The Lua
-// command applies them via the same session API used by interactive commands.
 type model struct {
 	Provider, ID, Name string
 	Context            int
 }
+
+//go:embed init.lua
+var initLua string
+
+// The request loop serializes configuration commands.
 type catalog struct {
 	models  []model
 	efforts []string
@@ -49,13 +53,7 @@ func (c *catalog) bind(mod g.Module) {
 	}
 }
 func (c *catalog) load(ctx context.Context, cl *client.Client) error {
-	err := cl.Load(ctx, "__builtin-acp-config", map[string]string{"init": `
-local shared=require('__builtin-client')
-local g,client=require('gior'),require('client')
-local models=shared.models()
-client.acp_settings(shared.efforts,#models>0 and models or nil)
-g.command(function() g.session.update(client.acp_settings()) end,
-          {ns='__builtin',name='acp-config',desc='Apply ACP session settings'})`})
+	err := cl.Load(ctx, "__builtin-acp-config", map[string]string{"init": initLua})
 	if err != nil {
 		return err
 	}

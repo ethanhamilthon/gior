@@ -58,6 +58,14 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 	if err := cat.load(ctx, c); err != nil {
 		return err
 	}
+	commands := map[string]g.Command{}
+	var available []object
+	for _, cmd := range c.Commands() {
+		if cmd.NS == "acp" {
+			commands["/"+cmd.Name] = cmd
+			available = append(available, object{"name": cmd.Name, "description": cmd.Desc})
+		}
+	}
 	sessions := map[string]g.Info{}
 	active := map[string]*g.Turn{}
 	var state sync.Mutex
@@ -137,6 +145,9 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				}
 				e = reply(object{"configOptions": cat.options(s.Info)}, nil)
 			}
+			if e == nil {
+				e = stream.emit(object{"sessionUpdate": "available_commands_update", "availableCommands": available})
+			}
 		case "session/cancel":
 			state.Lock()
 			if t := active[sid]; t != nil {
@@ -168,6 +179,10 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				}
 			}
 			input.Text = text.String()
+			if cmd, ok := commands[strings.TrimSpace(input.Text)]; ok && len(p.Prompt) == 1 && p.Prompt[0].Type == "text" {
+				e = reply(object{"stopReason": "end_turn"}, cmd.Run(sid).Wait())
+				break
+			}
 			opts := g.TurnOptions{SessionID: i.ID, Input: input}
 			t, err := c.Turn(ctx, opts)
 			if err != nil {

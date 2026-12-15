@@ -25,6 +25,7 @@ func start(t *testing.T, o client.Options) *peer {
 	go func() { err := Serve(ctx, o, in, out); out.CloseWithError(err); in.CloseWithError(err); done <- err }()
 	t.Cleanup(func() {
 		writer.Close()
+		io.Copy(io.Discard, reader)
 		reader.Close()
 		if err := <-done; err != nil {
 			t.Error(err)
@@ -62,6 +63,10 @@ for _,name in ipairs({'alpha','beta'}) do
 end`}
 	p := start(t, o)
 	r := p.call("session/new", object{"cwd": o.CWD, "mcpServers": []object{}})
+	p.call("session/prompt", object{"sessionId": r["sessionId"], "prompt": []object{{"type": "text", "text": "/usage"}}})
+	if len(p.updates) != 2 || p.updates[1]["sessionUpdate"] != "agent_message_chunk" {
+		t.Fatal(p.updates)
+	}
 	opts := r["configOptions"].([]any)
 	if len(opts) != 2 || len(opts[0].(object)["options"].([]any)) != 2 {
 		t.Fatal(opts)
