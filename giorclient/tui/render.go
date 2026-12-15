@@ -23,11 +23,11 @@ func (m *ui) event(e g.Event) string {
 	if e.Kind == "input.accepted" || e.Kind == "input.rejected" {
 		if m.awaitingFirst {
 			m.awaitingFirst = false
-		} else if m.steering != "" && e.Text == m.steering {
-			if e.Kind == "input.accepted" && (m.input.Value() == m.steering || strings.TrimSpace(m.input.Value()) == m.steering) {
+		} else if m.steering != nil && e.Text == m.steerText {
+			if e.Kind == "input.accepted" {
 				m.input.Reset()
 			}
-			m.steering = ""
+			m.steering, m.steerText = nil, ""
 		}
 	}
 	switch e.Kind {
@@ -95,6 +95,7 @@ func (m *ui) event(e g.Event) string {
 	case "turn.finished":
 		m.stepUsage = nil
 		m.busy = false
+		m.steering, m.steerText = nil, ""
 		if m.a != nil {
 			m.a.Refresh(m.ctx)
 		}
@@ -313,7 +314,12 @@ func (m *ui) layout() ([]string, int) {
 	if m.busy && !m.started.IsZero() && h >= 3 {
 		p := m.tracker.snapshot()
 		prefix := activity(time.Since(m.started)) + statusSeparator + m.phaseStatus()
-		status := p.status(prefix, w)
+		suffix := ""
+		if m.steering != nil {
+			suffix = statusSeparator + accent + "steering..." + reset
+		}
+		available := max(0, w-ansi.StringWidth(suffix))
+		status := ansi.Truncate(p.status(prefix, available), available, "…") + suffix
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
 	}

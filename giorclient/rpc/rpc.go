@@ -238,7 +238,8 @@ func (s *rpcServer) call(r request) (any, error) {
 			t.Stop()
 			return nil, nil
 		}
-		return nil, t.Steer(g.Input{Text: p.Text, Images: p.Images})
+		_, err := t.Steer(g.Input{Text: p.Text, Images: p.Images})
+		return nil, err
 	case "close":
 		s.a.Stop()
 		return nil, nil

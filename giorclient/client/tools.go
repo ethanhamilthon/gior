@@ -170,7 +170,7 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 			return nil, e
 		}
 		data := base64.StdEncoding.EncodeToString(b)
-		if e = t.turn.Steer(g.Input{Images: []string{data}}); e != nil {
+		if _, e = t.turn.Steer(g.Input{Images: []string{data}}); e != nil {
 			return nil, e
 		}
 		t.sent = data

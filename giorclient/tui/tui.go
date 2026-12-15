@@ -26,7 +26,8 @@ type ui struct {
 	reportedError                    bool
 	images                           imageStore
 	tracker                          *tracker
-	steering                         string
+	steering                         interface{ Cancel() bool }
+	steerText                        string
 	awaitingFirst                    bool
 	repaintInput                     bool
 	selected                         int
@@ -142,7 +143,7 @@ func (m *ui) start(o client.Options) error {
 	}
 	m.events = nil
 	m.images = imageStore{}
-	m.steering = ""
+	m.steering, m.steerText = nil, ""
 	m.awaitingFirst = false
 	m.exclude, m.noPlugins = o.ExcludeBuiltins, o.NoPlugins
 
@@ -161,6 +162,13 @@ func (m *ui) start(o client.Options) error {
 	m.hasMessage = m.initial != ""
 	return nil
 }
+func (m *ui) cancelEditedSteering(before editor) {
+	if m.input.raw() != before.raw() {
+		m.steering.Cancel()
+		m.steering, m.steerText = nil, ""
+	}
+}
+
 func (m *ui) update(msg any) any {
 	switch v := msg.(type) {
 	case mentionChoices:
@@ -191,6 +199,9 @@ func (m *ui) update(msg any) any {
 		}
 		return nil
 	case key:
+		if m.steering != nil {
+			defer m.cancelEditedSteering(m.input)
+		}
 		if v.name == "ctrl+c" && len(m.running) > 0 {
 			m.running[0].Stop()
 			return nil
@@ -282,7 +293,7 @@ func (m *ui) update(msg any) any {
 			history := text
 
 			steer := m.busy && !command
-			if steer && m.steering != "" {
+			if steer && m.steering != nil {
 				return nil
 			}
 			cmd, err := m.submit(text)
@@ -294,9 +305,7 @@ func (m *ui) update(msg any) any {
 			}
 			m.cursor = len(m.history)
 			m.draft = ""
-			if steer {
-				m.steering = text
-			} else {
+			if !steer {
 				m.input.Reset()
 			}
 			return cmd
@@ -366,9 +375,11 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		in := g.Input{Text: text}
 		if m.busy {
-			if e := m.a.Current().Steer(in); e != nil {
-				return nil, e
+			s, err := m.a.Current().Steer(in)
+			if err != nil {
+				return nil, err
 			}
+			m.steering, m.steerText = s, text
 		} else {
 			m.tracker.info(ctx, []any{"reset"})
 			t, e := m.a.Prompt(ctx, in)

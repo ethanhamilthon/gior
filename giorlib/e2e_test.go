@@ -139,7 +139,8 @@ func finish(t *testing.T, ctx context.Context, r *Runtime, turn *Turn, want stri
 	require(t, len(s.Records) > 0, "missing history")
 	last := s.Records[len(s.Records)-1]
 	require(t, last.Role == "assistant" && last.Text == text.String() && strings.TrimSpace(last.Text) == want, "stream and saved response must both match expected text")
-	require(t, errors.Is(turn.Steer(Input{Text: "late"}), ErrClosed), "finished turn accepted steering")
+	_, err = turn.Steer(Input{Text: "late"})
+	require(t, errors.Is(err, ErrClosed), "finished turn accepted steering")
 	return s
 }
 
@@ -296,7 +297,8 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 		if !errors.Is(r.Unload(), ErrBusy) {
 			return nil, errors.New("reload while active")
 		}
-		return code, c.Turn.Steer(Input{Text: follow})
+		_, steerErr := c.Turn.Steer(Input{Text: follow})
+		return code, steerErr
 	}
 	r.client = Module{"challenge": challenge}
 	files := map[string]string{"init": workflow, "lib.version": `return 'old'`}

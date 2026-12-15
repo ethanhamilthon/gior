@@ -19,7 +19,7 @@ Start `gior` in your project. Use `/connect` to enter the provider name, protoco
 
 - `/new` inherits the current settings. Sessions are saved on the first prompt, not when opening the UI. `/resume` shows this directory's sessions.
 - On startup defaults come from the latest session here, then the latest anywhere, then the first available model. Model requests never use a cache.
-- Type during a turn to steer it. Escape or `/stop` stops it. `/reload` reloads idle packages. `/quit` exits.
+- Press Enter during a turn to queue steering. Edit the input to withdraw it before the turn takes it. Escape or `/stop` stops it. `/reload` reloads idle packages. `/quit` exits.
 - `gior rpc` and `gior acp` use one JSON object per line. Start the process in the directory it will serve.
 
 ## Use giorlib in a Go program

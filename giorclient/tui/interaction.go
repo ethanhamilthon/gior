@@ -99,6 +99,9 @@ func (m *ui) receive(q *interaction) string {
 		q.reply <- nil
 		return m.message(renderMarkdown(s, m.width))
 	case "append_input":
+		if m.steering != nil {
+			defer m.cancelEditedSteering(m.input)
+		}
 		var opts map[string]any
 		if len(q.args) > 1 {
 			opts, _ = q.args[1].(map[string]any)

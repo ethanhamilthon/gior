@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	g "github.com/ethanhamilthon/gior/giorlib"
@@ -50,5 +51,33 @@ func TestTurnProgress(t *testing.T) {
 	track("reset")
 	if m.tracker.snapshot() != (progress{}) {
 		t.Fatal("turn counters not reset")
+	}
+}
+
+type fakeSteer struct{ canceled bool }
+
+func (s *fakeSteer) Cancel() bool { s.canceled = true; return true }
+func TestSteeringEditor(t *testing.T) {
+	s := new(fakeSteer)
+	m := ui{busy: true, started: time.Now(), tracker: new(tracker), width: 100, height: 16, steering: s, steerText: "go", input: editor{left: "go"}}
+	lines, _ := m.layout()
+	if !strings.HasSuffix(ansi.Strip(lines[0]), " · steering...") {
+		t.Fatal(lines)
+	}
+	before := m.input
+	m.input.edit(key{name: "left"})
+	m.cancelEditedSteering(before)
+	if s.canceled {
+		t.Fatal("canceled on movement")
+	}
+	before = m.input
+	m.input.edit(key{name: "backspace"})
+	m.cancelEditedSteering(before)
+	if !s.canceled || m.steering != nil || m.input.raw() != "o" {
+		t.Fatal(m.input)
+	}
+	m.event(g.Event{Kind: "input.accepted", Text: "go"})
+	if m.input.raw() != "o" {
+		t.Fatal("lost edited draft")
 	}
 }

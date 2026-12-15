@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -65,7 +66,7 @@ type Turn struct {
 	history  []Record
 	state    *repl
 	mu       sync.Mutex
-	pending  []Record
+	pending  []*Record
 	finished bool
 }
 
@@ -131,18 +132,38 @@ func (r *Runtime) Close() error {
 func (t *Turn) Event() <-chan Event { return t.events }
 func (t *Turn) SessionID() string   { return t.id }
 func (t *Turn) Stop()               { t.stop() }
-func (t *Turn) Steer(in Input) error {
-	rec, e := in.record()
-	if e != nil {
-		return e
+
+// Steering identifies one queued input, even when several have identical text.
+type Steering struct {
+	turn   *Turn
+	record *Record
+}
+
+// Cancel removes the input if the turn has not taken its batch yet.
+func (s *Steering) Cancel() bool {
+	t := s.turn
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i := slices.Index(t.pending, s.record)
+	if i < 0 || t.finished {
+		return false
+	}
+	t.pending = slices.Delete(t.pending, i, i+1)
+	return true
+}
+
+func (t *Turn) Steer(in Input) (*Steering, error) {
+	rec, err := in.record()
+	if err != nil {
+		return nil, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.finished || t.ctx.Err() != nil {
-		return ErrClosed
+		return nil, ErrClosed
 	}
-	t.pending = append(t.pending, rec)
-	return nil
+	t.pending = append(t.pending, &rec)
+	return &Steering{t, &rec}, nil
 }
 func validEffort(e string) bool {
 	switch e {
@@ -304,11 +325,11 @@ func (r *Runtime) Turn(ctx context.Context, o TurnOptions) (*Turn, error) {
 		state = &repl{reset: true}
 		r.states[id] = state
 		if len(hist) > 0 {
-			t.pending = append(t.pending, Record{Role: "user", Text: "[REPL state has been reset. Previous variables and functions are unavailable. Conversation history is preserved.]"})
+			t.pending = append(t.pending, &Record{Role: "user", Text: "[REPL state has been reset. Previous variables and functions are unavailable. Conversation history is preserved.]"})
 		}
 	}
 	t.state = state
-	t.pending = append(t.pending, rec)
+	t.pending = append(t.pending, &rec)
 	t.ctx, t.stop = context.WithCancel(ctx)
 	r.active[id] = t
 	if fresh {
@@ -386,7 +407,7 @@ func (t *Turn) run() {
 				s := []rune(strings.TrimSpace(rec.Text))
 				i.Title = string(s[:min(len(s), 72)])
 			}
-			if err = t.commit(i, rec); err != nil {
+			if err = t.commit(i, *rec); err != nil {
 				for _, x := range batch[idx:] {
 					t.emit("input.rejected", x.Text)
 				}
@@ -410,6 +431,7 @@ func (t *Turn) run() {
 	t.mu.Lock()
 	t.finished = true
 	rest := t.pending
+	t.pending = nil
 	t.mu.Unlock()
 	for _, rec := range rest {
 		t.emit("input.rejected", rec.Text)

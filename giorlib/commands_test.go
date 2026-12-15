@@ -109,3 +109,21 @@ func TestYieldDoesNotBlockOtherSession(t *testing.T) {
 		t.Fatal(got, text)
 	}
 }
+func TestSteeringCancel(t *testing.T) {
+	turn := &Turn{ctx: t.Context()}
+	queue := func() *Steering {
+		s, err := turn.Steer(Input{Text: "same"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	first, second := queue(), queue()
+	if !second.Cancel() || second.Cancel() || len(turn.pending) != 1 || turn.pending[0] != first.record {
+		t.Fatal("wrong steering removed")
+	}
+	turn.pending = nil // the turn has taken the batch
+	if first.Cancel() {
+		t.Fatal("canceled after dequeue")
+	}
+}
