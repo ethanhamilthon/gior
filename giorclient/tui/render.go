@@ -34,13 +34,13 @@ func (m *ui) event(e g.Event) string {
 		}
 	}
 	switch e.Kind {
-	case "tool.streaming", "tool.started":
+	case "tool.streaming":
+		m.beginPhase(writingTool)
+	case "tool.started":
 		if m.phase != coding {
 			m.beginPhase(coding)
 		}
-		if e.Kind == "tool.started" {
-			return m.flush()
-		}
+		return m.flush()
 	case "stream.reset":
 		m.beginPhase(thinking)
 		m.markdown = markdownBuffer{}
@@ -261,6 +261,7 @@ type phase int
 const (
 	thinking phase = iota
 	writingText
+	writingTool
 	coding
 )
 
@@ -276,6 +277,8 @@ func (m *ui) phaseStatus(p progress, width int) string {
 			label += " (" + p.calls + ")"
 		}
 		return ansi.Truncate(label, max(0, width-len(elapsed)-1), "…") + " " + elapsed
+	case writingTool:
+		return "writing... " + elapsed
 	case writingText:
 		return fmt.Sprintf("writing... %s · %.1f KB", elapsed, float64(m.written)/1024)
 	default:

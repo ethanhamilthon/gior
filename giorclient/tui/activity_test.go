@@ -177,8 +177,10 @@ func TestStatus(t *testing.T) {
 	check("writing... N ms · 1.0 KB")
 	m.event(g.Event{Kind: "tool.streaming"})
 	m.phaseStarted = time.Now().Add(-5 * time.Second)
+	check("writing... 5 sec")
 	m.event(g.Event{Kind: "tool.started"})
-	check("coding... 5 sec")
+	check("coding... N ms")
+	m.phaseStarted = time.Now().Add(-5 * time.Second)
 	m.tracker.info(t.Context(), []any{"start", "read", "a.go", "."})
 	m.tracker.info(t.Context(), []any{"finish", true})
 	check("coding... (read) 5 sec")
@@ -194,7 +196,7 @@ func TestStatus(t *testing.T) {
 	m.event(g.Event{Kind: "step.finished"})
 	m.event(g.Event{Kind: "step.started"})
 	m.event(g.Event{Kind: "tool.streaming"})
-	check("coding... N ms")
+	check("writing... N ms")
 	for _, kind := range []string{"input.accepted", "input.rejected"} {
 		m.steering = "queued"
 		m.input.SetValue("queued")
