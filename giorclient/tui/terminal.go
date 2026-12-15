@@ -3,6 +3,7 @@ package tui
 import (
 	"bufio"
 	"fmt"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 	"io"
@@ -167,8 +168,25 @@ func (m *ui) run() error {
 	ticker := time.NewTicker(frameInterval)
 	ticker.Stop()
 	defer ticker.Stop()
-	text := m.initial
+	type ready struct {
+		a   *client.Client
+		err error
+	}
+	startup := make(chan ready)
+	go func() {
+		a, err := client.Open(m.ctx, m.options)
+		select {
+		case startup <- ready{a, err}:
+		case <-m.ctx.Done():
+			if a != nil {
+				a.Close()
+			}
+		}
+	}()
+	text := ""
 	for {
+		cancelled := m.nextRequest()
+
 		if m.busy && ticks == nil {
 			ticker.Reset(frameInterval)
 			ticks = ticker.C
@@ -188,6 +206,20 @@ func (m *ui) run() error {
 		select {
 		case <-m.ctx.Done():
 			return nil
+		case result := <-startup:
+			if result.err != nil {
+				return result.err
+			}
+			m.a = result.a
+			if err := m.start(m.options); err != nil {
+				return err
+			}
+			m.trustPicker()
+			text = m.initial
+		case <-cancelled:
+			m.respondWith(nil)
+		case q := <-m.requests:
+			text = m.receive(q)
 		case <-ticks:
 		case <-resize:
 			m.size()

@@ -1,18 +1,14 @@
 package tui
 
 import (
-	"net/url"
-	"path/filepath"
-	"strconv"
 	"strings"
-	"unicode"
+
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Only editor buffers and local history use this framing. Literal delimiters
-// are single-element frames. Escaping fields keeps word/line boundaries out.
+// Frames survive submission and replay. Escape only reserved delimiters.
 const (
 	anchor     = "\uFFF9"
 	separator  = "\uFFFA"
@@ -21,8 +17,11 @@ const (
 
 var quoteLiteral = strings.NewReplacer(anchor, anchor+"0"+terminator, separator, anchor+"1"+terminator, terminator, anchor+"2"+terminator)
 
-func (e *editor) InsertMention(label, path string) {
-	e.left += anchor + url.QueryEscape(label) + separator + url.QueryEscape(path) + terminator
+var quoteField = strings.NewReplacer(anchor, "\uFFF00", separator, "\uFFF01", terminator, "\uFFF02", "\uFFF0", "\uFFF03")
+var unquoteField = strings.NewReplacer("\uFFF00", anchor, "\uFFF01", separator, "\uFFF02", terminator, "\uFFF03", "\uFFF0")
+
+func (e *editor) InsertMention(label, text string) {
+	e.left += anchor + quoteField.Replace(label) + separator + quoteField.Replace(text) + terminator
 }
 
 // frame returns the raw length and the display and submission representations.
@@ -40,19 +39,15 @@ func frame(s string, width int) (int, string, string) {
 		return n, literal, literal
 	}
 	a, b, ok := strings.Cut(body, separator)
-	label, err := url.QueryUnescape(a)
-	path, err2 := url.QueryUnescape(b)
-	if !ok || err != nil || err2 != nil || !filepath.IsAbs(path) || strings.Contains(b, separator) {
+	if !ok || strings.Contains(b, separator) {
 		return 0, "", ""
 	}
-	if strings.IndexFunc(path, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || r == '"' || r == '\\' }) >= 0 {
-		path = strconv.Quote(path)
-	}
+	label, path := unquoteField.Replace(a), unquoteField.Replace(b)
 	text := "@" + inline(clean(label))
 	if width > 0 {
 		text = ansi.Truncate(text, width, "…")
 	}
-	return n, accent + text + "\x1b[39m", "@" + path
+	return n, accent + text + "\x1b[39m", path
 }
 
 func expandFrames(s string, width int) string {

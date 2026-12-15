@@ -1,24 +1,19 @@
 package tui
 
 import (
-	g "github.com/ethanhamilthon/gior/giorlib"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
 
 type choice struct{ label, value string }
 type picker struct {
-	modelProviders        map[choice]string
 	title, command, query string
 	all, matches          []choice
 	index                 int
 	dir                   string
 	dirs                  map[choice]bool
-	pluginNames           map[choice]string
-	provider              *providerMenu
 }
 
 func (m *ui) choose(title, command string, all []choice) any {
@@ -44,10 +39,6 @@ func (m *ui) selection(k key) any {
 	p := m.pick
 	switch k.name {
 	case "esc", "ctrl+c":
-		if k.name == "esc" && p.provider != nil {
-			m.pick = p.provider.parent
-			return nil
-		}
 		m.request++
 		m.pick = nil
 	case "up", "ctrl+p":
@@ -63,22 +54,14 @@ func (m *ui) selection(k key) any {
 			return nil
 		}
 		selected := p.matches[p.index].value
-		if p.command == "/connect" || p.provider != nil {
-			return m.providerAction(p, selected)
-		}
 		m.pick = nil
 		if p.command == "trust" {
-			if e := m.a.Trust(m.ctx, selected == "yes"); e != nil {
-				return line(e.Error())
-			}
-			return nil
+			yes := selected == "yes"
+			return m.reload(&yes)
 		}
 		if p.command == "@" {
 			item := p.matches[p.index]
-			label, plugin := p.pluginNames[item]
-			if !plugin {
-				label = item.label
-			}
+			label := item.label
 			path := selected
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(m.a.Info().CWD, path)
@@ -90,13 +73,7 @@ func (m *ui) selection(k key) any {
 			m.input.InsertString(" ")
 			return nil
 		}
-		var cmd any
-		var err error
-		if p.command == "/model" {
-			cmd, err = m.change(g.Settings{Provider: p.modelProviders[p.matches[p.index]], Model: selected}, "model changed to", selected)
-		} else {
-			cmd, err = m.submit(p.command + " " + selected)
-		}
+		cmd, err := m.submit(p.command + " " + selected)
 		if err != nil {
 			return line(err.Error())
 		}
@@ -124,22 +101,21 @@ func (m *ui) selection(k key) any {
 }
 
 type mentionChoices struct {
-	token       uint64
-	choices     []choice
-	dirs        map[choice]bool
-	pluginNames map[choice]string
-	err         error
+	token   uint64
+	choices []choice
+	dirs    map[choice]bool
+	err     error
 }
 
 func (m *ui) mentions() any { return m.browse("") }
 func (m *ui) browse(dir string) any {
 	m.pick = &picker{command: "@", title: "mentions", dir: dir}
 	m.request++
-	token, ctx, agent, busy := m.request, m.ctx, m.a, m.busy
+	token, agent := m.request, m.a
 	root := agent.Info().CWD
 	return func() any {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
-		res := mentionChoices{token: token, dirs: make(map[choice]bool), pluginNames: make(map[choice]string), err: err}
+		res := mentionChoices{token: token, dirs: make(map[choice]bool), err: err}
 		if err != nil {
 			return res
 		}
@@ -155,22 +131,6 @@ func (m *ui) browse(dir string) any {
 			}
 		}
 		res.choices = append(res.choices, files...)
-		if dir == "" && !busy {
-			paths, err := agent.Mentions(ctx)
-			if err == nil {
-				var extra []choice
-				for k, path := range paths {
-					if path == "" {
-						continue
-					}
-					c := choice{k + " · " + path, path}
-					res.pluginNames[c] = k
-					extra = append(extra, c)
-				}
-				sort.Slice(extra, func(i, j int) bool { return extra[i].label < extra[j].label })
-				res.choices = append(res.choices, extra...)
-			}
-		}
 		return res
 	}
 }

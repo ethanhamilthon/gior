@@ -7,11 +7,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var commands = []choice{{"/connect", "manage providers"}, {"/model", "switch model"}, {"/effort", "reasoning effort"}, {"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/reload", "reload packages"}, {"/stop", "stop the current turn"}, {"/quit", "exit"}}
+var commands = []choice{{"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/reload", "reload packages"}, {"/stop", "stop the current turn"}, {"/quit", "exit"}}
 
-func isCommand(text string) bool {
+func (m *ui) isCommand(text string) bool {
 	name, _, _ := strings.Cut(text, " ")
-	for _, c := range commands {
+	for _, c := range m.choices() {
 		if c.label == name {
 			return true
 		}
@@ -25,7 +25,7 @@ func (m *ui) slash() *picker {
 		return nil
 	}
 	p := &picker{title: "Commands", command: "/"}
-	for _, c := range commands {
+	for _, c := range m.choices() {
 		if strings.HasPrefix(c.label, strings.ToLower(s)) {
 			p.matches = append(p.matches, c)
 		}
@@ -73,7 +73,7 @@ func (m *ui) complete(k key) bool {
 type editor struct{ left, right string }
 
 func (e editor) raw() string        { return e.left + e.right }
-func (e editor) Value() string      { return expandFrames(e.raw(), 0) }
+func (e editor) Value() string      { return e.raw() }
 func (e *editor) Reset()            { *e = editor{} }
 func (e *editor) SetValue(s string) { e.Reset(); e.InsertString(s) }
 func (e *editor) InsertString(s string) {
@@ -95,17 +95,24 @@ func (e *editor) edit(k key) {
 		}
 		e.right = e.right[i:]
 	case "home":
-		e.move(strings.LastIndexByte(e.left, '\n') + 1)
+		for e.left != "" && !strings.HasSuffix(e.left, "\n") {
+			e.edit(key{name: "left"})
+		}
 	case "end":
-		line, _, _ := strings.Cut(e.right, "\n")
-		e.move(len(e.left) + len(line))
+		for e.right != "" && !strings.HasPrefix(e.right, "\n") {
+			e.edit(key{name: "right"})
+		}
 	case "ctrl+u":
 		e.left = ""
 	case "ctrl+k":
 		e.right = ""
 	case "ctrl+w":
-		s := strings.TrimRightFunc(e.left, unicode.IsSpace)
-		e.left = s[:strings.LastIndexAny(s, " \t\n")+1]
+		for e.left != "" && strings.TrimSpace(e.left[previousUnit(e.left):]) == "" {
+			e.edit(key{name: "backspace"})
+		}
+		for e.left != "" && strings.TrimSpace(e.left[previousUnit(e.left):]) != "" {
+			e.edit(key{name: "backspace"})
+		}
 	default:
 		e.InsertString(k.text)
 	}

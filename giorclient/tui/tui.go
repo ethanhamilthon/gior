@@ -2,13 +2,15 @@ package tui
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
 	"github.com/atotto/clipboard"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
+	"slices"
 	"strings"
-	"sync"
+
 	"time"
 	"unicode"
 )
@@ -41,20 +43,20 @@ type ui struct {
 	width, height, cursorRow, cursor int
 	history                          []string
 	pick                             *picker
-	form                             *providerForm
+	requests                         chan *interaction
+	active                           *interaction
+	waiting                          []*interaction
+	answer                           editor
+	running                          []*g.Execution
+	loading                          bool
+	options                          client.Options
 	request                          uint64
 	busy                             bool
 	stepUsage                        *g.Usage
-	pending                          g.Settings
-	started                          time.Time
+
+	started time.Time
 }
 type quit struct{}
-type modelList struct {
-	token     uint64
-	ids       []string
-	providers []string
-	err       error
-}
 
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -67,45 +69,6 @@ func clean(s string) string {
 func notice(action, value string) string {
 	return system(strings.TrimSpace(action + " " + flat(value)))
 }
-func (m *ui) nextProvider() string {
-	if m.pending.Provider != "" {
-		return m.pending.Provider
-	}
-	return m.a.Info().Provider
-}
-
-// keepEffort carries the current effort over a provider switch, which would otherwise reset it.
-func (m *ui) keepEffort(settings g.Settings, current string) g.Settings {
-	if settings.Provider != "" && settings.Effort == "" {
-		settings.Effort = m.pending.Effort
-		if settings.Effort == "" {
-			settings.Effort = current
-		}
-	}
-	return settings
-}
-func (m *ui) change(settings g.Settings, action, value string) (any, error) {
-	settings = m.keepEffort(settings, m.a.Info().Effort)
-	if m.busy {
-		if settings.Provider != "" && settings.Provider != m.nextProvider() {
-			m.pending = g.Settings{Provider: settings.Provider}
-		}
-		if settings.Model != "" {
-			m.pending.Model = settings.Model
-		}
-		if settings.Effort != "" {
-			m.pending.Effort = settings.Effort
-		}
-		return notice("next request: "+action, value), nil
-	}
-	if err := m.a.Change(m.ctx, settings); err != nil {
-		return nil, err
-	}
-	if settings.Model != "" {
-		value = m.a.Info().Model
-	}
-	return notice(action, value), nil
-}
 func system(s string) string {
 	for strings.HasPrefix(s, "# ") {
 		s = strings.TrimPrefix(s, "# ")
@@ -114,11 +77,14 @@ func system(s string) string {
 }
 func line(s string) any { return system(flat(s)) }
 func Run(ctx context.Context, o client.Options) error {
-	m, e := newUI(ctx, o)
-	if e != nil {
-		return e
-	}
-	defer m.a.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	m := newUI(ctx, o)
+	defer func() {
+		cancel()
+		if m.a != nil {
+			m.a.Close()
+		}
+	}()
 	return m.run()
 }
 
@@ -129,7 +95,7 @@ func (m *ui) trustPicker() {
 		m.choose("Trust local plugins: "+strings.Join(m.a.Local, ", ")+"?", "trust", []choice{{"No", "no"}, {"Yes", "yes"}})
 	}
 }
-func newUI(ctx context.Context, o client.Options) (*ui, error) {
+func newUI(ctx context.Context, o client.Options) *ui {
 	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24}
 	m.size()
 	o.Mode = "tui"
@@ -140,17 +106,10 @@ func newUI(ctx context.Context, o client.Options) (*ui, error) {
 		fmt.Fprintf(&help, "%s: %s\n", v.label, v.value)
 	}
 	o.Source += "\n" + fmt.Sprintf("require('gior').skill({name='commands',desc='Interactive commands',body=%q})", help.String())
-	a, e := client.Open(ctx, o)
-	if e != nil {
-		return nil, e
-	}
-	m.a = a
-	if e = m.start(o); e != nil {
-		a.Close()
-		return nil, e
-	}
-	m.trustPicker()
-	return m, nil
+	m.requests = make(chan *interaction)
+	o.Module = m.module()
+	m.options = o
+	return m
 }
 func (m *ui) start(o client.Options) error {
 	if m.busy {
@@ -188,7 +147,7 @@ func (m *ui) start(o client.Options) error {
 	if o.ID != "" {
 		m.initial = notice("resumed session", m.a.Info().ID) + "\n" + log.String()
 	}
-	if ps, e := m.a.Providers(m.ctx); e == nil && len(ps) == 0 {
+	if m.a.Info().Provider == "" {
 		m.initial += welcome + "\n"
 	}
 	m.request++
@@ -210,40 +169,38 @@ func (m *ui) update(msg any) any {
 			return line(v.err.Error())
 		}
 		m.pick.dirs = v.dirs
-		m.pick.pluginNames = v.pluginNames
+
 		m.pick.all = v.choices
 		m.pick.filter()
 		return nil
-	case modelList:
-		if v.token != m.request {
-			return nil
-		}
-		var all []choice
-		providers := map[choice]string{}
-		for i, id := range v.ids {
-			item := choice{id, id}
-			if i < len(v.providers) {
-				name := v.providers[i]
-				item.label = name + " · " + id
-				providers[item] = name
-			}
-			all = append(all, item)
-		}
-		msg := m.choose("models", "/model", all)
-		if len(all) > 0 {
-			m.pick.modelProviders = providers
-		}
+	case loaded:
+		m.loading = false
 		if v.err != nil {
 			return line(v.err.Error())
 		}
-		return msg
+		m.trustPicker()
+		return line("Packages reloaded")
+	case finished:
+		m.running = slices.DeleteFunc(m.running, func(e *g.Execution) bool { return e == v.exec })
+		m.a.Refresh(m.ctx)
+		if v.err != nil && !errors.Is(v.err, context.Canceled) {
+			return line(v.err.Error())
+		}
+		return nil
 	case key:
+		if v.name == "ctrl+c" && len(m.running) > 0 {
+			m.running[0].Stop()
+			return nil
+		}
+		if m.active != nil {
+			return m.respond(v)
+		}
+		if m.loading || m.a == nil {
+			return nil
+		}
 		if v.name == "esc" && m.busy {
 			m.stop()
 			return nil
-		}
-		if m.form != nil {
-			return m.providerKey(v)
 		}
 		if v.Paste && m.pick == nil {
 			m.input.InsertString(v.text)
@@ -315,12 +272,12 @@ func (m *ui) update(msg any) any {
 			if text == "" {
 				return nil
 			}
-			command := isCommand(text)
+			command := m.isCommand(text)
 			if !command && strings.HasPrefix(raw, "/") {
 				text = raw
 			}
 			history := text
-			text = expandFrames(text, 0)
+
 			steer := m.busy && !command
 			if steer && m.steering != "" {
 				return nil
@@ -358,7 +315,7 @@ func (m *ui) submit(text string) (any, error) {
 	ctx, home, i := m.ctx, m.home, m.a.Info()
 	cmd, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
-	args := strings.Fields(arg)
+
 	var choices []choice
 	if m.busy {
 		switch cmd {
@@ -371,62 +328,9 @@ func (m *ui) submit(text string) (any, error) {
 		m.stop()
 		return nil, nil
 	case "/reload":
-		if err := m.a.Reload(ctx); err != nil {
-			return nil, err
-		}
-		m.trustPicker()
-		return line("Packages reloaded"), nil
+		return m.reload(nil), nil
 	case "/quit":
 		return quit{}, nil
-	case "/connect":
-		if len(args) > 0 && args[0] == "add" {
-			if len(args) < 4 || len(args) > 5 {
-				return line("Expected /connect add NAME PROTOCOL BASE_URL [KEY]"), nil
-			}
-			p := g.Provider{Name: args[1], Protocol: args[2], URL: args[3]}
-			if len(args) > 4 {
-				p.Key = args[4]
-			}
-			if err := m.a.SaveProvider(ctx, p); err != nil {
-				return nil, err
-			}
-			arg = p.Name
-		}
-		ps, err := m.a.Providers(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if arg == "" {
-			return m.providers(ps), nil
-		}
-		for _, p := range ps {
-			if p.Name == arg {
-				return m.change(g.Settings{Provider: p.Name}, "connected to", p.Name)
-			}
-		}
-		return nil, errors.New("unknown provider")
-	case "/model":
-		if arg != "" {
-			return m.change(g.Settings{Model: arg}, "model changed to", arg)
-		}
-		ps, err := m.a.Providers(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if len(ps) == 0 {
-			return line("Choose a provider with /connect"), nil
-		}
-		m.request++
-		token := m.request
-		return func() any { return listModels(ctx, ps, token) }, nil
-	case "/effort":
-		if arg == "" {
-			for _, level := range strings.Fields("none low medium high xhigh max") {
-				choices = append(choices, choice{level, level})
-			}
-			return m.choose("reasoning effort", "/effort", choices), nil
-		}
-		return m.change(g.Settings{Effort: arg}, "reasoning effort set to", arg)
 	case "/resume", "/new":
 		if cmd == "/resume" && arg == "" {
 			sessions, err := m.a.LocalSessions(ctx)
@@ -450,7 +354,13 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		return m.initial, nil
 	default:
-		// Pasted images stay on disk as @path mentions; the model opens them with view.
+		for _, c := range m.a.Commands() {
+			if cmd == commandLabel(c) {
+				exec := c.Run(i.ID)
+				m.running = append(m.running, exec)
+				return func() any { return finished{exec, exec.Wait()} }, nil
+			}
+		}
 		in := g.Input{Text: text}
 		if m.busy {
 			if e := m.a.Current().Steer(in); e != nil {
@@ -471,32 +381,4 @@ func (m *ui) submit(text string) (any, error) {
 		return nil, nil
 	}
 
-}
-func listModels(ctx context.Context, ps []g.Provider, token uint64) modelList {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	type result struct {
-		ids []string
-		err error
-	}
-	results := make([]result, len(ps))
-	var wg sync.WaitGroup
-	for i, p := range ps {
-		wg.Add(1)
-		go func() { defer wg.Done(); results[i].ids, results[i].err = g.Models(ctx, p) }()
-	}
-	wg.Wait()
-	list := modelList{token: token}
-	for i, res := range results {
-		name := ps[i].Name
-		if res.err != nil {
-			list.err = errors.Join(list.err, fmt.Errorf("%s: %w", name, res.err))
-			continue
-		}
-		for _, id := range res.ids {
-			list.ids = append(list.ids, id)
-			list.providers = append(list.providers, name)
-		}
-	}
-	return list
 }

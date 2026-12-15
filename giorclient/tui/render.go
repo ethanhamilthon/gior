@@ -113,13 +113,7 @@ func (m *ui) event(e g.Event) string {
 		} else if !started.IsZero() {
 			out += m.message(m.tracker.snapshot().status(timer("✓", time.Since(started)), max(0, m.width-1)))
 		}
-		if m.pending != (g.Settings{}) {
-			settings := m.pending
-			m.pending = g.Settings{}
-			if err := m.a.Change(m.ctx, settings); err != nil {
-				out += m.message(system("error: " + flat(err.Error())))
-			}
-		}
+
 		return out
 	}
 	return ""
@@ -246,7 +240,7 @@ func field(rows []inputRow, w, pad int) []string {
 	return lines
 }
 func (m *ui) userBlock(text string) string {
-	rows, _, _ := (editor{left: quoteLiteral.Replace(clean(text))}).rows(m.inputWidth())
+	rows, _, _ := (editor{left: clean(text)}).rows(m.inputWidth())
 	return strings.Join(field(rows, max(0, m.width-1), 1), "\n") + "\n"
 }
 
@@ -289,7 +283,7 @@ type composerCache struct {
 
 func (m *ui) composerRows(e editor) ([]inputRow, int, int) {
 	width := m.inputWidth()
-	if m.form != nil || m.pick != nil {
+	if m.active != nil || m.pick != nil {
 		return e.rows(width)
 	}
 	c := &m.wrapped
@@ -304,8 +298,8 @@ func (m *ui) layout() ([]string, int) {
 	w := max(0, m.width-1)
 	e := m.input
 	p := m.pick
-	if m.form != nil {
-		e = m.form.display()
+	if m.active != nil && m.active.op == "ask" {
+		e = m.answer
 	} else if p == nil {
 		p = m.slash()
 	} else if p.command == "@" {
@@ -322,6 +316,12 @@ func (m *ui) layout() ([]string, int) {
 		status := p.status(prefix, w)
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
+	}
+	if m.active != nil && h > 4 {
+		title := strings.Split(renderMarkdown(m.active.args[0].(string), w), "\n")
+		title = title[:min(len(title), h-4)]
+		lines = append(lines, title...)
+		h -= len(title)
 	}
 	pad, bar := 0, 0
 	if h >= 2 {
@@ -419,7 +419,7 @@ func (d *display) draw(m *ui, text string) string {
 		prevBottom--
 	}
 	resize := d.width != m.width || d.height != m.height || prevBottom+len(d.lines) != bottom+len(lines)
-	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.form == nil {
+	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.active == nil {
 		if frame, ok := d.inputDiff(lines, m.cursorRow, col); ok {
 			d.lines, d.col = lines, col
 			return frame
