@@ -21,6 +21,9 @@ type Info struct {
 }
 type Usage struct{ Input, Output, Cached, CacheBase, Context, LastCached, LastCacheBase int }
 type Provider struct {
+	Headers             map[string]string `json:",omitempty"`
+	Models              map[string]object `json:",omitempty"`
+	Discover            *bool             `json:",omitempty"`
 	Name, Protocol, URL string
 	Key                 string `json:",omitempty"`
 }
@@ -146,7 +149,10 @@ func (r *Runtime) SaveProvider(ctx context.Context, p Provider) error {
 		return errors.New("expected HTTP(S) base URL without credentials, query or fragment")
 	}
 	p.URL = strings.TrimRight(p.URL, "/")
-	data, _ := json.Marshal(p)
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
 	_, err = r.db.ExecContext(ctx, "INSERT OR REPLACE INTO providers VALUES(?,?)", p.Name, string(data))
 	return err
 }

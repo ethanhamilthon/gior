@@ -129,6 +129,7 @@ func (s *rpcServer) call(r request) (any, error) {
 		ps, err := s.a.Providers(ctx)
 		for i := range ps {
 			ps[i].Key = ""
+			ps[i].Headers = nil
 		}
 		return ps, err
 	case "listPlugins":

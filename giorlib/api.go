@@ -47,7 +47,11 @@ func (r *Runtime) Models(ctx context.Context, name string) ([]any, object, error
 			errs[ps[i].Name] = x.err.Error()
 		}
 		for _, id := range x.ids {
-			out = append(out, object{"provider": ps[i].Name, "id": id})
+			m := object{"provider": ps[i].Name, "id": id, "name": id}
+			for k, v := range ps[i].Models[id] {
+				m[k] = v
+			}
+			out = append(out, m)
 		}
 	}
 	return out, errs, ctx.Err()
@@ -116,7 +120,11 @@ func api(c CallContext, name string, a []any) (object, error) {
 		ps, e = r.Providers(ctx)
 		var out []any
 		for _, p := range ps {
-			out = append(out, object{"name": p.Name, "protocol": p.Protocol, "url": p.URL})
+			models := object{}
+			for id, m := range p.Models {
+				models[id] = m
+			}
+			out = append(out, object{"name": p.Name, "protocol": p.Protocol, "url": p.URL, "models": models, "discover": p.Discover == nil || *p.Discover})
 		}
 		v = out
 	case "provider.delete":
@@ -134,11 +142,17 @@ func api(c CallContext, name string, a []any) (object, error) {
 			if p.URL == "" {
 				p.URL = old.URL
 			}
+			p.Models, p.Discover = old.Models, old.Discover
+			if old.URL == p.URL {
+				p.Headers = old.Headers
+			}
 			if m["key"] == nil && old.URL == p.URL {
 				p.Key = old.Key
 			}
 		}
-		e = r.SaveProvider(ctx, p)
+		if e = providerOptions(&p, m); e == nil {
+			e = r.SaveProvider(ctx, p)
+		}
 	case "llm":
 		text, u, err := r.Complete(ctx, str(m["prompt"]), CompletionOptions{Images: stringsOf(items(m["images"])), Model: first(str(m["model"]), i.Model), Provider: first(str(m["provider"]), i.Provider), Effort: first(str(m["effort"]), i.Effort), System: str(m["system"])})
 		return pack([]any{text, usageTable(u)}), err
@@ -154,4 +168,69 @@ func first(a, b string) string {
 		return a
 	}
 	return b
+}
+func providerOptions(p *Provider, m object) error {
+	if d, ok := m["discover"]; ok {
+		v, ok := d.(bool)
+		if !ok {
+			return errors.New("discover must be boolean")
+		}
+		p.Discover = &v
+	}
+	if h, ok := m["headers"]; ok {
+		if obj(h) == nil {
+			return errors.New("expected headers table")
+		}
+		p.Headers = map[string]string{}
+		for k, v := range obj(h) {
+			s, ok := v.(string)
+			if !ok || k == "" {
+				return errors.New("expected string headers")
+			}
+			p.Headers[k] = s
+		}
+	}
+	if models, ok := m["models"]; ok {
+		if obj(models) == nil {
+			return errors.New("expected models table")
+		}
+		p.Models = map[string]object{}
+		for id, v := range obj(models) {
+			if id == "" || obj(v) == nil {
+				return errors.New("invalid model entry")
+			}
+			for key, x := range obj(v) {
+				switch key {
+				case "name":
+					if str(x) == "" {
+						return errors.New("expected model name")
+					}
+				case "context":
+					if n, ok := x.(int64); !ok || n <= 0 {
+						return errors.New("expected positive context size")
+					}
+				case "price":
+					if obj(x) == nil {
+						return errors.New("expected prices table")
+					}
+					for k, y := range obj(x) {
+						switch k {
+						case "input", "output", "cache_read", "cache_write":
+						default:
+							return fmt.Errorf("unknown price %q", k)
+						}
+						n, decimal := y.(float64)
+						i, integer := y.(int64)
+						if (!integer && !decimal) || n < 0 || i < 0 {
+							return errors.New("invalid price")
+						}
+					}
+				default:
+					return fmt.Errorf("unknown model option %q", key)
+				}
+			}
+			p.Models[id] = obj(v)
+		}
+	}
+	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ func request(ctx context.Context, p Provider, path string, payload any) (io.Read
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
+	for k, v := range p.Headers {
+		req.Header.Set(k, v)
+	}
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -59,6 +63,20 @@ func request(ctx context.Context, p Provider, path string, payload any) (io.Read
 	return resp.Body, nil
 }
 func Models(ctx context.Context, p Provider) ([]string, error) {
+	var ids []string
+	for id := range p.Models {
+		ids = append(ids, id)
+	}
+	var err error
+	if p.Discover == nil || *p.Discover {
+		var remote []string
+		remote, err = discover(ctx, p)
+		ids = append(ids, remote...)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), err
+}
+func discover(ctx context.Context, p Provider) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	b, err := request(ctx, p, "/models", nil)
@@ -74,7 +92,7 @@ func Models(ctx context.Context, p Provider) ([]string, error) {
 	for _, m := range page.Data {
 		ids = append(ids, m.ID)
 	}
-	sort.Strings(ids)
+
 	return ids, nil
 }
 func generate(ctx context.Context, p Provider, i Info, system string, h []Record, emit func(string, string)) (Record, Usage, error) {
