@@ -9,7 +9,7 @@ Gior is a terminal coding agent with a persistent Lua 5.4 REPL. A single executa
 curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
 ```
 
-The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.1` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
+The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.2` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
 
 **0.1 is a breaking release:** fresh database and plugin API, no migrations. Stop all Gior processes and back up your old Gior home (provider settings, plugins, SQLite side files) before upgrading. Old plugins must be ported.
 
@@ -21,6 +21,69 @@ Start `gior` in your project. Use `/connect` to enter the provider name, protoco
 - On startup defaults come from the latest session here, then the latest anywhere, then the first available model. Model requests never use a cache.
 - Type during a turn to steer it. Escape or `/stop` stops it. `/reload` reloads idle packages. `/quit` exits.
 - `gior rpc` and `gior acp` use one JSON object per line. Start the process in the directory it will serve.
+
+## Use giorlib in a Go program
+
+Import `giorlib` directly without installing the CLI. Use Go 1.24.2 or newer with CGO enabled, a C compiler, pkg-config and Lua 5.4 development files (`sudo apt install build-essential pkg-config liblua5.4-dev` on Ubuntu). On macOS, run `brew install lua@5.4 pkgconf` and export `PKG_CONFIG_PATH="$(brew --prefix lua@5.4)/lib/pkgconfig:$PKG_CONFIG_PATH"`.
+
+```sh
+mkdir gior-demo && cd gior-demo
+go mod init example.com/gior-demo
+go get github.com/ethanhamilthon/gior/giorlib@v0.1.2
+```
+
+Save this as `main.go`. It sends one tool-free request and keeps provider settings in memory, separate from your CLI profile.
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/ethanhamilthon/gior/giorlib"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	key := os.Getenv("DEEPSEEK_API_KEY")
+	if key == "" {
+		return fmt.Errorf("set DEEPSEEK_API_KEY")
+	}
+	rt, err := giorlib.Open(giorlib.Options{Database: ":memory:"})
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	p := giorlib.Provider{
+		Name: "ds", Protocol: "responses", URL: "https://api.deepseek.com", Key: key,
+	}
+	if err := rt.SaveProvider(ctx, p); err != nil {
+		return err
+	}
+	answer, _, err := rt.Complete(ctx, "What is a goroutine?", giorlib.CompletionOptions{
+		Provider: p.Name, Model: "deepseek-flash", Effort: "low",
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println(answer)
+	return nil
+}
+```
+
+Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges may apply). For streaming, session history and Lua tools, use [`Runtime.Turn`](docs/api.md) instead of `Complete`.
 
 ## Files and trust
 
