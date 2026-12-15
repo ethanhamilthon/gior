@@ -24,12 +24,24 @@ var sandbox string
 var scheduler string
 
 type CallContext struct {
-	Context context.Context
-	Runtime *Runtime
-	Turn    *Turn
-	Session *Info
-	Package string
+	Context     context.Context
+	Runtime     *Runtime
+	Turn        *Turn
+	Session     *Info
+	Package     string
+	synchronous bool
 }
+
+// Publish emits an application event during a synchronous tool invocation.
+func (c CallContext) Publish(kind, text string) {
+	if c.Turn == nil || c.Session == nil || !c.synchronous {
+		return
+	}
+	ev := Event{Kind: kind, Text: text, SessionID: c.Session.ID, TurnID: c.Turn.turn}
+	c.Turn.send(ev)
+	c.Runtime.registry.notify(c.Turn, *c.Session, ev)
+}
+
 type Module map[string]func(CallContext, []any) (any, error)
 type binding struct {
 	p  *machine
@@ -51,9 +63,9 @@ type registry struct {
 	hooks                   map[string][]binding
 	functions, instructions map[string]binding
 	order                   []string
-	skills                  map[string]object
-	mu                      sync.Mutex
-	closed                  bool
+
+	mu     sync.Mutex
+	closed bool
 }
 
 func (r *Runtime) report(e error) {
@@ -75,7 +87,7 @@ func newEngine(src string) *engine {
 	return e
 }
 func (r *Runtime) newRegistry() *registry {
-	g := &registry{rt: r, engine: newEngine(bootstrap), hooks: map[string][]binding{}, functions: map[string]binding{}, instructions: map[string]binding{}, skills: map[string]object{}}
+	g := &registry{rt: r, engine: newEngine(bootstrap), hooks: map[string][]binding{}, functions: map[string]binding{}, instructions: map[string]binding{}}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	return g
 }
@@ -151,8 +163,6 @@ func (r *Runtime) Load(ctx context.Context, name string, modules map[string]stri
 			g.instructions[name] = b
 		case "remove":
 			delete(g.instructions, name)
-		case "skill":
-			g.skills[name] = a
 		}
 	}
 	return nil
@@ -233,13 +243,6 @@ func (p *machine) service(c CallContext, op string, args []any) (out object) {
 		c.Turn.emit("tool.output.delta", line)
 	case "context":
 		err = c.Turn.changeContext(name, a)
-	case "skill":
-		if v := c.Runtime.registry.skills[str(a[0])]; v != nil {
-			c.Turn.emit("skill.read", str(a[0]))
-			out["value"] = v["body"]
-		} else {
-			err = errors.New("unknown skill")
-		}
 	case "api":
 		out["values"], err = api(c, name, a)
 	default:
@@ -322,8 +325,8 @@ func (s *repl) prepare(t *Turn) error {
 	g := t.rt.registry
 
 	i := t.info
-	s.call = CallContext{Context: t.ctx, Runtime: t.rt, Turn: t, Session: &i}
-	var parts, skills []string
+	s.call = CallContext{Context: t.ctx, Runtime: t.rt, Turn: t, Session: &i, synchronous: true}
+	var parts []string
 	for _, k := range g.order {
 		if b, ok := g.instructions[k]; ok {
 			v, e := b.invoke(s.call, nil)
@@ -334,13 +337,6 @@ func (s *repl) prepare(t *Turn) error {
 				parts = append(parts, text)
 			}
 		}
-	}
-	for k, v := range g.skills {
-		skills = append(skills, k+": "+str(v["desc"]))
-	}
-	slices.Sort(skills)
-	if len(skills) > 0 {
-		parts = append(parts, "Available skills:\n"+strings.Join(skills, "\n"))
 	}
 	s.system = strings.Join(parts, "\n\n")
 	var names []any

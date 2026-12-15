@@ -1,6 +1,6 @@
-require('gior').skill{
+require('client').skill{
     name='rpc',
-    desc='You received this skill because you are in RPC mode. Read it to understand your environment: JSON-RPC methods, event routing, session control and plugin UI.',
+    desc='RPC reference: JSON-RPC methods, event routing, session control and plugin UI.',
     body=[=[
 # Gior JSON-RPC (gior rpc)
 A host application controls sessions, UI and commands over stdio. You are the agent inside a turn; respond normally, not with wire messages unless asked for examples. Do not assume a terminal, clipboard, selected file or slash-command parser. Use registered tools for disk access. State important results explicitly; the host decides which events to display.

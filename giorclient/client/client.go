@@ -36,6 +36,7 @@ type Client struct {
 	turn       *g.Turn
 	trust      any
 	defaults   g.Info
+	skills     map[string]skill
 }
 
 func names(dir string) ([]string, error) {
@@ -105,6 +106,7 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	}
 	c := &Client{Options: o}
 	mod := common(o)
+	c.skillModule(mod)
 	for k, v := range o.Module {
 		mod[k] = v
 	}
@@ -155,18 +157,14 @@ func (c *Client) load(ctx context.Context, decision *bool) error {
 	if e != nil {
 		return e
 	}
-	switch o.Mode {
-	case "rpc", "acp":
-		builtin["init"] += fmt.Sprintf("\nrequire(%q)", "skills."+o.Mode)
-	}
+	c.skills = make(map[string]skill)
 	if e = c.Load(ctx, "__builtin-client", builtin); e != nil {
 		return e
 	}
 	source := o.Source
-	mode := map[string]string{}
+	mode := map[string]string{"skills.tui": builtin["skills.tui"]}
+	source += fmt.Sprintf("\nrequire('skills.tui')(%q)\n", o.NativeHelp)
 	if o.Mode == "tui" {
-		mode["skills.tui"] = builtin["skills.tui"]
-		source += fmt.Sprintf("\nrequire('skills.tui')(%q)\n", o.NativeHelp)
 		source += fmt.Sprintf("\nlocal data=require('gior').data;local k=%q\n", "trust:"+o.CWD)
 		if decision != nil {
 			source += fmt.Sprintf("data.update(k,%t)\n", *decision)

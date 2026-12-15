@@ -25,10 +25,6 @@ function g.instruction(name,v)
   elseif v==nil then register('remove',name,function() end)
   else register('instruction',name,v) end
 end
-function g.skill(s)
-  assert(initializing and type(s.name)=='string' and type(s.body)=='string' and type(s.desc)=='string')
-  registrations[#registrations+1]={kind='skill',name=s.name,desc=s.desc,body=s.body}
-end
 for group,names in pairs({session={'get','list','update'},provider={'create','update','delete','list'},data={'get','list','update'}}) do
   for _,name in ipairs(names) do g[group][name]=bind('api',group..'.'..name) end
 end

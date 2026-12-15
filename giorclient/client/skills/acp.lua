@@ -1,6 +1,6 @@
-require('gior').skill{
+require('client').skill{
     name='acp',
-    desc='You received this skill because you are in ACP mode. Read it to understand your environment: editor sessions, prompt blocks, updates, cancellation and plugin UI.',
+    desc='ACP reference: editor sessions, prompt blocks, updates, cancellation and plugin UI.',
     body=[=[
 # Agent Client Protocol (gior acp)
 An external host, often an editor, owns the interaction. Gior runs locally in its process directory. Do not assume access to open buffers, selected text, unsaved edits, the editor terminal or a TUI. Use the provided prompt and registered tools. Ask for missing context. Respond with ordinary text or Markdown, not JSON-RPC envelopes. Provide paths and line references the host can use.

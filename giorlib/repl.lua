@@ -5,7 +5,6 @@ local function environment()
   for _,k in ipairs{'string','math','table','utf8','coroutine'} do env[k]=copy(_G[k]) end
   env._G=env
   env.getmetatable=function(t) if type(t)=='table' then return getmetatable(t) end end
-  env.skill=bind('skill','skill')
   for _,name in ipairs{'drop','drop_images','recover'} do env[name]=bind('context',name) end
   function env.print(...)
     local parts={}

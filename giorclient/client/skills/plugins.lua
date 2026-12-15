@@ -4,7 +4,7 @@ for name,desc in pairs(topics) do
     helpers[#helpers+1]='- '..(name=='view' and desc:gsub('^view','send_image') or desc)
 end
 table.sort(helpers)
-require('gior').skill{
+require('client').skill{
     name='plugins',
     desc='Read before changing agent behavior or answering plugin questions: discovery, scope, complete gior/client Lua APIs, examples and verification.',
     body=[=[
@@ -14,7 +14,7 @@ require('gior').skill{
 - Project: .gior/plugins/<name>/init.lua under the exact working directory. Global: <home>/plugins/<name>/init.lua. Resolve --home first, then GIOR_HOME, then ~/.gior. If needed and available, print(sh('printf "%s" "${GIOR_HOME:-$HOME/.gior}"').out) for the environment default, not a CLI override. Use absolute paths, not literal ~, in file helpers. No ancestor search. Discovery expects real directories with a regular init.lua. If the roots coincide they load once.
 - In the REPL try print(table.concat(glob('.gior/plugins/*/init.lua'),'\n')). Use ls on the global plugins directory and read the relevant init.lua and modules. Check names, exports and dependencies, not just filenames. Search Lua files for instruction, skill, fn, command and on registrations. RPC listPlugins reports successful user package names. There is no g.plugins(), package marketplace API or automatic dependency installer. For upstream examples inspect giorclient/client/init.lua and commands/*.lua in the Gior repository. Review third-party code and provenance before installing it.
 - TUI remembers project trust by canonical directory; ACP and RPC load local packages without asking. --no-plugins skips global and project plugins. These are trusted programs with OS access. Never run unreviewed code to inspect it, expose credentials, or silently broaden scope.
-- Choose g.instruction for short always-on rules, g.skill for long guidance read on demand, g.fn for model-callable operations, g.command for explicit user actions, g.on for observations. Hooks cannot intercept, rewrite or veto prompts. A skill description should say WHEN to read it. A skill is not enforcement. Prefer narrow functions with validated arguments and explicit effects.
+- Choose g.instruction for short always-on rules, client.skill for long guidance read on demand, g.fn for model-callable operations, g.command for explicit user actions, g.on for observations. Hooks cannot intercept, rewrite or veto prompts. A skill description should say WHEN to read it. A skill is not enforcement. Prefer narrow functions with validated arguments and explicit effects.
 
 ## Layout and execution
 One Runtime has two Lua VMs. Trusted packages share one VM with per-package globals and module caches. The restricted agent REPL uses the other, with one environment per session. Host calls suspend their coroutine; other sessions can run. Pure Lua loops or blocking native calls can stall a VM. Standard libraries including debug are available to packages; these environments are not security sandboxes.
@@ -25,7 +25,7 @@ One Runtime has two Lua VMs. Trusted packages share one VM with per-package glob
 local g = require('gior')
 g.fn('double', function(n) return n*2 end)
 g.instruction('arithmetic', 'double(n) returns twice n.')
-g.skill({name='example',desc='Example workflow',body='Use print(double(21)).'})
+require('client').skill({name='example',desc='Example workflow',body='Use print(double(21)).'})
 g.on('turn.finished', function(e)
   g.data.update('example:last', {id=e.session_id, status=e.text})
 end)
@@ -78,13 +78,13 @@ Protocols: `chat`, `responses`, `messages`. Headers apply to all requests. `upda
 ## API details and edge cases
 Here g = require('gior') and client = require('client') in package Lua, NOT the model REPL. There is no g.call or require('tui'/'rpc'/'acp') transport API. Do not paste package code into the REPL. Register synchronously from init.lua or modules it requires during initialization. Put pure helpers in separate files. Do not supply both a.lua and a/init.lua. A nil module return becomes true. Avoid cycles, mutating other exports and relying on a later package. Namespace registrations and storage keys; only deliberately replace identity, cwd or tools. Failed init discards registrations, not external side effects.
 
-- g.fn(name,fn) exposes a function by global REPL name. Use a Lua identifier, e.g. notes_find. Document arguments, returns and errors in an instruction. Use JSON-like values crossing the host boundary, not closures or metatables. g.instruction(name,fn) calls fn with no arguments: return a string, keep it fast, read-only and safe for model context. g.skill{name=...,desc=...,body=...} needs three strings, not a filename or callback. g.log(message) reports a package-prefixed diagnostic, not a user message. Never log secrets. Package print goes to stderr; keep stdout clean for transports.
+- g.fn(name,fn) exposes a function by global REPL name. Use a Lua identifier, e.g. notes_find. Document arguments, returns and errors in an instruction. Use JSON-like values crossing the host boundary, not closures or metatables. g.instruction(name,fn) calls fn with no arguments: return a string, keep it fast, read-only and safe for model context. client.skill{name=...,desc=...,body=...} needs three strings, not a filename or callback. g.log(message) reports a package-prefixed diagnostic, not a user message. Never log secrets. Package print goes to stderr; keep stdout clean for transports.
 - g.session.get() may be nil outside session context, especially init. g.session.get(id) returns id, cwd, provider, model, effort, title, active, created_at, updated_at and usage={input,output,cached}. g.session.list() filters stored sessions by calling CWD; use {all=true} explicitly across directories. g.session.update accepts partial settings and optional if_title: a nonempty expected title guards against overwriting a renamed session. Use a specific id in delayed work. There is no Lua session.create/delete, turn control or transcript reader.
 - Hook text depends on kind: prompt is accepted input, tool.started the arguments, tool.finished the result, turn.finished completed/stopped/failed. Not every event has a session. Do not loop on session.updated by unconditionally updating it again. Keep per-session state keyed by ID; mutable module locals are shared among sessions and disappear on reload. Persistent g.data values are profile-wide. Avoid reserved trust: keys. Host calls may yield; a read followed by a write is not an atomic transaction.
 - g.provider.list() returns name, protocol, url, models and discover for each provider. Update by name; headers are string pairs. Do not echo keys. g.models([provider]) returns a list and a provider-name-to-error map. Check both. g.llm returns text plus usage={input,output,cached}; supply explicit provider/model outside sessions. It can incur charges and send data off-machine. Do not call it on every init or turn by default.
 
 ## require('client') reference
-UI: pick(title,options), ask(title), render(markdown), append_input(text[,opts]) as above. Only ask for interaction on a user-driven path. Guard nil before indexing a choice; handle errors separately from cancellation. See the current mode skill for how the host responds. No built-in client.mode(). defaults(provider,model) and set_trust(value) are reserved callbacks for built-ins, not plugin APIs.
+UI: pick(title,options), ask(title), render(markdown), append_input(text[,opts]) as above. Only ask for interaction on a user-driven path. Guard nil before indexing a choice; handle errors separately from cancellation. See the current mode skill for how the host responds. client.mode() returns tui, rpc or acp. defaults(provider,model) and set_trust(value) are reserved callbacks for built-ins, not plugin APIs.
 
 Files and process: paths are relative to the client's working directory unless absolute. The following are client methods, not globals in package code. Use client.send_image(path) instead of the REPL alias view(path); it requires a live turn. client.excluded(name) reports --exclude for the REPL name, not permission or availability. The list below includes excluded helpers for API reference:
 ]=]..table.concat(helpers,'\n')..[=[
@@ -97,7 +97,7 @@ Create .gior/plugins/review/init.lua only if this scope is wanted:
 local g = require('gior')
 local c = require('client')
 g.instruction('review.style', 'When reviewing, lead with findings and cite file:line.')
-g.skill{name='review', desc='Read before a code review',
+c.skill{name='review', desc='Read before a code review',
         body='Check affected callers, error paths and regression tests.'}
 g.command(function()
   local path = c.ask('Which file should be reviewed?')

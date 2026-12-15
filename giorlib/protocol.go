@@ -31,7 +31,7 @@ func imageBlock(proto string, img Image) object {
 	return object{"type": "image_url", "image_url": object{"url": url}}
 }
 
-const luaDescription = `Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output and skill(name) to read instructions. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.
+const luaDescription = `Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.
 
 Context is limited. Drop older content only when you're sure you won't need to read it again. If unsure, keep it.
 Use drop(id, ...) to drop tool outputs, drop_images() to drop all images or drop_images({keep=N}) to keep the latest N. Use recover(id, ...) to restore dropped content. Dropping never deletes data.

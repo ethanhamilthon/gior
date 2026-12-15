@@ -3,9 +3,9 @@ return function(help)
     for _, c in ipairs(g.commands()) do
         help = help .. '/' .. c.name .. ': ' .. c.desc .. '\n'
     end
-    g.skill{
+    require('client').skill{
         name='tui',
-        desc='You received this skill because you are in TUI mode. Read it to understand your environment: terminal controls, commands, mentions, steering and plugin UI.',
+        desc='TUI reference: terminal controls, commands, mentions, steering and plugin UI.',
         body=[=[
 # Interactive terminal (gior)
 You are responding in the inline terminal UI, not an editor integration. The user controls the composer, command picker and session. Give copyable commands and real paths relative to the working directory. Do not claim to have clicked a menu or run a slash command from the agent REPL. Use print(skill('plugins')) before writing a package.

@@ -263,7 +263,7 @@ func TestLiveE2E(t *testing.T) {
 const workflow = `
 local g, host = require('gior'), require('client')
 local version = require('lib.version')
-g.skill{name='badge', desc='Verification badge', body='verified'}
+g.fn('badge',function() return 'verified' end)
 g.instruction('workflow',function() return 'Use the Lua tool when asked. Run exactly the code provided.' end)
 g.fn('verify',function(badge)
   assert(badge=='verified' and require('formatter').decorate(badge)=='[verified]')
@@ -294,10 +294,9 @@ end)
 g.fn('version',function() return version end)
 g.command(function() g.session.update{title='command-'..version} end,{ns='test',name='mark',desc='Mark session'})
 local events={}
-for _,name in ipairs({'turn.started','prompt','step.started','tool.started','skill.read','tool.finished','step.finished','turn.finished'}) do
+for _,name in ipairs({'turn.started','prompt','step.started','tool.started','tool.finished','step.finished','turn.finished'}) do
   g.on(name,function(e)
     assert(e.session_id==e.session.id and e.turn_id~='')
-    if e.kind=='skill.read' then assert(e.text=='badge') end
     events[#events+1]=e.kind
     if e.kind=='turn.finished' then g.data.update('events',table.concat(events,',')) end
   end)
@@ -347,7 +346,7 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	}
 	loadPlugins()
 	require(t, r.Load(ctx, "broken", map[string]string{"init": `error('reject')`}) != nil, "broken package accepted")
-	opts := TurnOptions{SessionID: id, Input: Input{Text: `Run this exact Lua code once, then return just the printed code: saved=verify(skill("badge")); print(saved)`}}
+	opts := TurnOptions{SessionID: id, Input: Input{Text: `Run this exact Lua code once, then return just the printed code: saved=verify(badge()); print(saved)`}}
 	turn, err := r.Turn(ctx, opts)
 	check(t, err)
 	s := finish(t, ctx, r, turn, code, 2)
@@ -372,7 +371,7 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	loadPlugins()
 	events, err := peer.data(ctx, "events")
 	check(t, err)
-	require(t, events == "turn.started,prompt,step.started,tool.started,skill.read,tool.finished,step.finished,prompt,step.started,step.finished,turn.finished", "plugin hook order mismatch")
+	require(t, events == "turn.started,prompt,step.started,tool.started,tool.finished,step.finished,prompt,step.started,step.finished,turn.finished", "plugin hook order mismatch")
 	require(t, errors.Is(cmds[0].Run(id).Wait(), ErrClosed), "stale command survived reload")
 	opts.Input.Text = fmt.Sprintf(`Run exactly this Lua code once and reply only with its output:
 -- The verification code is retained in saved.

@@ -54,7 +54,7 @@ func TestCommands(t *testing.T) {
 func TestREPL(t *testing.T) {
 	r, _ := Open(Options{Database: ":memory:"})
 	defer r.Close()
-	if err := r.Load(t.Context(), "p", map[string]string{"init": `local g=require('gior');g.fn('inc',function(x)return x+1 end);g.skill{name='s',desc='desc',body='ok'}`}); err != nil {
+	if err := r.Load(t.Context(), "p", map[string]string{"init": `local g=require('gior');g.fn('inc',function(x)return x+1 end)`}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"one", "two"} {
@@ -63,13 +63,11 @@ func TestREPL(t *testing.T) {
 		if e := s.prepare(tr); e != nil {
 			t.Fatal(e)
 		}
-		rec := s.execute(tr, Call{Arguments: `{"Code":"assert(not x and not os);x=inc(4);print(skill('s'),x)"}`})
+		rec := s.execute(tr, Call{Arguments: `{"Code":"assert(not x and not os);x=inc(4);print('ok',x)"}`})
 		if strings.TrimSpace(rec.Text) != "ok\t5" {
 			t.Fatal(rec.Text)
 		}
-		if e := <-tr.events; e.Kind != "skill.read" || e.Text != "s" {
-			t.Fatal(e)
-		}
+
 	}
 }
 func TestYieldDoesNotBlockOtherSession(t *testing.T) {

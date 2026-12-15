@@ -25,8 +25,11 @@ func TestBuiltinSkills(t *testing.T) {
 					return
 				}
 				system := req.Messages[0].Content
+				if !strings.Contains(system, "You are running in "+mode+" mode.") {
+					t.Error("missing mode")
+				}
 				for _, name := range []string{"gior", "plugins", "tui", "rpc", "acp", "commands"} {
-					want := name == mode || name == "gior" || name == "plugins"
+					want := name != "commands"
 					if strings.Contains(system, "\n"+name+": ") != want {
 						t.Errorf("skill %s: expected advertised=%v", name, want)
 					}
@@ -64,13 +67,19 @@ func TestBuiltinSkills(t *testing.T) {
 				t.Fatal(err)
 			}
 			var output string
+			reads := 0
 			for ev := range turn.Event() {
 				switch ev.Kind {
+				case "skill.read":
+					reads++
 				case "error":
 					t.Error(ev.Text)
 				case "tool.finished":
 					output = ev.Text
 				}
+			}
+			if reads < 3 {
+				t.Errorf("missing skill events: %d", reads)
 			}
 			if strings.Join(strings.Fields(output), " ") != "true true true" {
 				t.Errorf("skill lookup: %q", output)

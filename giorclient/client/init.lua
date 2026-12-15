@@ -38,3 +38,8 @@ if #g.session.list({all=true})==0 then
   local first=g.models()[1]
   client.defaults(first and first.provider,first and first.id)
 end
+require('skills.rpc')
+require('skills.acp')
+g.fn('skill',client.read_skill)
+g.instruction('skills',client.skills_instruction)
+g.instruction('mode','You are running in '..client.mode()..' mode. Use print(skill(name)) to read instructions.')

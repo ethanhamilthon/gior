@@ -1,4 +1,4 @@
-require('gior').skill{
+require('client').skill{
     name='gior',
     desc='Read for Gior itself: repository, architecture, startup, sessions, storage and where to make changes.',
     body=[=[
@@ -10,7 +10,7 @@ Source: https://github.com/ethanhamilthon/gior (Go module github.com/ethanhamilt
 ## From startup to answer
 1. giorclient/main.go selects the mode, profile and flags. The shared client (giorclient/client/client.go) resolves home and working directory, opens giorlib and loads built-ins, global packages, then eligible project packages. `--no-plugins` skips both user layers, not built-ins. `--exclude sh,write` suppresses selected built-in REPL registrations, not OS access.
 2. The client selects a draft or resumes an ID in this directory. A draft becomes persistent on first prompt. Without an explicit provider the client prefers settings from the latest session here, then the latest anywhere, then a discovered/configured model. CLI options include --resume, --provider, --model and --effort; individual transports control session selection.
-3. giorlib/agent.go manages turns, steering, session locks and events. One turn at a time per session; distinct sessions can work concurrently. At turn preparation giorlib/packages.go evaluates instructions and adds a sorted skill directory. Only descriptions are advertised. In the agent Lua REPL, use print(skill("plugins")) to read a body. A skill is reference text, not a callable tool or an automatic hook.
+3. giorlib/agent.go manages turns, steering, session locks and events. One turn at a time per session; distinct sessions can work concurrently. At turn preparation giorlib/packages.go evaluates instructions including the sorted skill directory supplied by giorclient/client/skills.go. Only descriptions are advertised. In the agent Lua REPL, use print(skill("plugins")) to read a body. A skill is reference text, not a callable tool or an automatic hook.
 4. giorlib/protocol.go maps conversation and the Lua tool to Chat Completions, Responses or Messages. The provider streams output; tool calls execute in a restricted Lua 5.4 environment. Print results explicitly. Globals persist per session in this runtime, not across process restarts. Reconstruct lost state from files or history. Trusted packages run separately and expose functions to this REPL.
 5. Tool results feed later steps. Clients consume turn events differently: terminal rendering, RPC events or ACP updates. A rendered plugin notice is not an assistant message. State important results in the final answer.
 
