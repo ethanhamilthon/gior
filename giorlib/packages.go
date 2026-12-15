@@ -289,6 +289,7 @@ func newRepl() *repl {
 			s.call.Turn.emit("tool.output.delta", line)
 		case "skill":
 			if v := s.reg.skills[str(a[1])]; v != nil {
+				s.call.Turn.emit("skill.read", str(a[1]))
 				return v["body"], nil
 			}
 			return nil, errors.New("unknown skill")

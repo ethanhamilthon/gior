@@ -385,7 +385,7 @@ func (t *Turn) emit(kind, text string) {
 	switch kind {
 	case "input.accepted":
 		ev.Kind = "prompt"
-	case "turn.started", "error", "step.started", "step.finished", "tool.started", "tool.finished":
+	case "turn.started", "error", "step.started", "step.finished", "tool.started", "tool.finished", "skill.read":
 	default:
 		return
 	}

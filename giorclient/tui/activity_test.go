@@ -20,6 +20,8 @@ func TestTurnProgress(t *testing.T) {
 		t.Fatal(got)
 	}
 	event("tool.started", "")
+	event("skill.read", "one")
+	event("skill.read", "two")
 	event("tool.output.delta", "я")
 	event("tool.output.delta", "\n")
 	if m.phase != code || m.written != 3 {
@@ -39,10 +41,10 @@ func TestTurnProgress(t *testing.T) {
 	event("step.started", "")
 	p := m.tracker.snapshot()
 	p.removed, p.added = 1, 100
-	if got := ansi.Strip(p.status(m.phaseStatus(), 80)); got != "[request 0 sec] · -1/+100 · 2 read, 3 search, 1 bash" {
+	if got := ansi.Strip(p.status(m.phaseStatus(), 80)); got != "[request 0 sec] · -1/+100 · 2 skill, 2 read, 3 search, 1 bash" {
 		t.Fatal(got)
 	}
-	if got := ansi.Strip(p.status("✓ 47 sec", 28)); got != "✓ 47 sec · -1/+100 · 2 read" {
+	if got := ansi.Strip(p.status("✓ 47 sec", 28)); got != "✓ 47 sec · -1/+100 · 2 skill" {
 		t.Fatal(got)
 	}
 	track("reset")

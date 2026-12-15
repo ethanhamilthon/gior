@@ -16,8 +16,8 @@ import (
 )
 
 type progress struct {
-	read, search, bash int
-	removed, added     int
+	skill, read, search, bash int
+	removed, added            int
 }
 
 const statusSeparator = muted + " · " + reset
@@ -34,7 +34,7 @@ func (p progress) status(prefix string, width int) string {
 	for _, c := range []struct {
 		n    int
 		name string
-	}{{p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}} {
+	}{{p.skill, "skill"}, {p.read, "read"}, {p.search, "search"}, {p.bash, "bash"}} {
 		if c.n == 0 {
 			continue
 		}
@@ -88,6 +88,8 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 	}
 	p := t.snapshot()
 	switch args[0] {
+	case "skill.read":
+		p.skill++
 	case "reset":
 		p = progress{}
 		t.path, t.before = "", ""
