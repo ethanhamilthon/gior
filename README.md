@@ -9,7 +9,7 @@ Gior is a terminal coding agent with a persistent Lua 5.4 REPL. A single executa
 curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
 ```
 
-The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.0` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
+The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.1` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
 
 **0.1 is a breaking release:** fresh database and plugin API, no migrations. Stop all Gior processes and back up your old Gior home (provider settings, plugins, SQLite side files) before upgrading. Old plugins must be ported.
 

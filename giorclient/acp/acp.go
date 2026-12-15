@@ -69,7 +69,7 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		}
 		switch req.Method {
 		case "initialize":
-			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.1.0"}}, nil)
+			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": true}}, "agentInfo": object{"name": "gior", "version": "0.1.1"}}, nil)
 		case "session/new", "session/load":
 			cwd, err := filepath.EvalSymlinks(p.CWD)
 			if err != nil || cwd != c.Options.CWD {
