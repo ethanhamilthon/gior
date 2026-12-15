@@ -23,7 +23,7 @@ install: build
 package: build
 	sh scripts/package.sh bin/gior $(VERSION) $$(go env GOOS) $$(go env GOARCH)
 live:
-	go test -tags live -v -count=1 ./giorlib
+	go test -race -cover -tags live -v -count=1 ./giorlib
 loc:
 	@printf '%-12s %7s %8s %7s %7s %7s\n' Directory 'Go Prod' 'Go Tests' Lua C/H Total; \
 	for dir in giorlib giorclient; do \
