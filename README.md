@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/ge
 
 The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.2.0` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
 
-**0.2.0 changes the Go, Lua and RPC APIs.** Back up your Gior home before upgrading. Session data and provider settings from 0.1 are retained. Port plugins to `require('client')` and package exports; replace `g.call` and transport-specific modules. See [Lua packages](docs/lua.md).
+**0.2.0 changes the Go, Lua and RPC APIs.** Back up your Gior home before upgrading. Session data and provider settings from 0.1 are retained. Port plugins to `require('client')` and package exports; replace `g.call` and transport-specific modules.
 
 ## First run
 
@@ -78,7 +78,7 @@ func run() error {
 }
 ```
 
-Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges may apply). For streaming, session history and Lua tools, use [`Runtime.Turn`](docs/api.md) with a draft ID.
+Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges may apply). For streaming, session history and Lua tools, use `Runtime.Turn` with a draft ID.
 
 ## Files and trust
 
@@ -88,10 +88,6 @@ Set `DEEPSEEK_API_KEY` in your environment and run `go run .` (provider charges 
 
 **Packages run as your OS user.** TUI asks before loading local plugins and remembers the choice per canonical directory. RPC and ACP always load local plugins by default, independently of that choice. Use `gior rpc --no-plugins` or `gior acp --no-plugins` in untrusted directories. `--no-plugins` disables both global and local user packages; it does not disable built-in client tools. `--exclude sh,write,edit` only skips the corresponding client registrations. Neither flag is a system sandbox. Do not run an agent against sensitive files without separate OS-level isolation.
 
-- [Go runtime and transports](docs/api.md)
-- [Writing Lua packages](docs/lua.md)
-- [Verification and limitations](docs/audit.md)
-
 ## Development
 
-Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint package`. `make test` runs one [live giorlib E2E test](docs/audit.md) and may incur provider charges. `make install` installs the binary only.
+Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint package`. `make test` runs one live giorlib E2E test and may incur provider charges. `make install` installs the binary only.
