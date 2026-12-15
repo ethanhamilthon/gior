@@ -27,9 +27,27 @@ jobs:
         with:
           name: gior-${{ matrix.os }}
           path: dist/*.tar.gz*
+  live:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y liblua5.4-dev pkg-config
+      - run: make test
+        env:
+          GIORLIB_E2E_NAME: ${{ vars.GIORLIB_E2E_NAME }}
+          GIORLIB_E2E_PROTO: ${{ vars.GIORLIB_E2E_PROTO }}
+          GIORLIB_E2E_BASE: ${{ vars.GIORLIB_E2E_BASE }}
+          GIORLIB_E2E_MODEL: ${{ vars.GIORLIB_E2E_MODEL }}
+          GIORLIB_E2E_EFFORT: ${{ vars.GIORLIB_E2E_EFFORT }}
+          GIORLIB_E2E_KEY: ${{ secrets.GIORLIB_E2E_KEY }}
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
+    needs: [build, live]
     permissions:
       contents: write
     runs-on: ubuntu-latest

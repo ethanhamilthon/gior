@@ -6,14 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,35 +24,21 @@ import (
 
 func liveSettings(t *testing.T) (Provider, TurnOptions) {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	required := func(name string) string {
+		t.Helper()
+		value := os.Getenv(name)
+		if value == "" {
+			t.Fatalf("missing required environment variable %s", name)
+		}
+		return value
 	}
-	source := url.URL{Scheme: "file", Path: filepath.Join(home, ".gior", "main.db"), RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite3", source.String())
-	if err != nil {
-		t.Fatal(err)
+	p := Provider{
+		Name:     required("GIORLIB_E2E_NAME"),
+		Protocol: required("GIORLIB_E2E_PROTO"),
+		URL:      strings.TrimRight(required("GIORLIB_E2E_BASE"), "/"),
+		Key:      required("GIORLIB_E2E_KEY"),
 	}
-	defer db.Close()
-	root, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var opts TurnOptions
-	err = db.QueryRowContext(t.Context(), `SELECT json_extract(data,'$.Provider'), json_extract(data,'$.Model'), json_extract(data,'$.Effort')
- FROM sessions ORDER BY json_extract(data,'$.CWD') = ? DESC, updated DESC LIMIT 1`, root).Scan(&opts.Provider, &opts.Model, &opts.Effort)
-	if err != nil {
-		t.Fatalf("read session settings from ~/.gior: %v", err)
-	}
-	var p Provider
-	var raw []byte
-	err = db.QueryRowContext(t.Context(), "SELECT data FROM providers WHERE name=?", opts.Provider).Scan(&raw)
-	check(t, err)
-	err = json.Unmarshal(raw, &p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p, opts
+	return p, TurnOptions{Provider: p.Name, Model: required("GIORLIB_E2E_MODEL"), Effort: os.Getenv("GIORLIB_E2E_EFFORT")}
 }
 
 func check(t *testing.T, err error) {
