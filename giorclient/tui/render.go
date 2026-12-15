@@ -10,14 +10,10 @@ import (
 )
 
 func (m *ui) eventFrame(e g.Event) (string, bool) {
-	// Buffered text only needs a frame when the status changes to writing.
-	writing := m.phase == writingText
+	previous := m.phase
 	text := m.event(e)
-	switch e.Kind {
-	case "reasoning.delta":
-		return text, false
-	case "text.delta":
-		return text, text != "" || !writing
+	if e.Kind == "reasoning.delta" || e.Kind == "text.delta" {
+		return text, text != "" || m.phase != previous
 	}
 	return text, true
 }
@@ -63,18 +59,15 @@ func (m *ui) event(e g.Event) string {
 		m.started = time.Now()
 		m.beginPhase(thinking)
 		m.live.Reset()
+	case "reasoning.delta":
+		m.countDelta(reasoning, e.Text)
 	case "text.delta":
 		if m.streaming {
 			m.provisional.WriteString(e.Text)
 		} else {
 			m.live.WriteString(e.Text)
 		}
-		if e.Text != "" {
-			if m.phase != writingText {
-				m.beginPhase(writingText)
-			}
-			m.written += len(e.Text)
-		}
+		m.countDelta(writingText, e.Text)
 		return m.reply(e.Text, false)
 	case "input.accepted":
 		m.repaintInput = true
@@ -260,6 +253,7 @@ type phase int
 
 const (
 	thinking phase = iota
+	reasoning
 	writingText
 	writingTool
 	coding
@@ -267,6 +261,15 @@ const (
 
 func (m *ui) beginPhase(p phase) {
 	m.phase, m.phaseStarted, m.written = p, time.Now(), 0
+}
+func (m *ui) countDelta(p phase, text string) {
+	if text == "" {
+		return
+	}
+	if m.phase != p {
+		m.beginPhase(p)
+	}
+	m.written += len(text)
 }
 func (m *ui) phaseStatus(p progress, width int) string {
 	elapsed := formatElapsed(time.Since(m.phaseStarted))
@@ -279,8 +282,12 @@ func (m *ui) phaseStatus(p progress, width int) string {
 		return ansi.Truncate(label, max(0, width-len(elapsed)-1), "…") + " " + elapsed
 	case writingTool:
 		return "writing... " + elapsed
-	case writingText:
-		return fmt.Sprintf("writing... %s · %.1f KB", elapsed, float64(m.written)/1024)
+	case reasoning, writingText:
+		label := "writing..."
+		if m.phase == reasoning {
+			label = "reasoning..."
+		}
+		return fmt.Sprintf("%s %s · %.1f KB", label, elapsed, float64(m.written)/1024)
 	default:
 		return fmt.Sprintf("thinking... %s", elapsed)
 	}

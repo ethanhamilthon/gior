@@ -237,10 +237,11 @@ func TestReasoningStatus(t *testing.T) {
 	send("turn.started", "")
 	send("reasoning.delta", "private\n")
 	send("reasoning.delta", "\t pre\x07")
-	send("reasoning.delta", "view")
-	check("thinking... N ms")
+	m.phaseStarted = time.Now().Add(-5 * time.Second)
+	send("reasoning.delta", strings.Repeat("я", 512))
+	check("reasoning... 5 sec · 1.0 KB")
 	m.steering = "update"
-	check("thinking... N ms")
+	check("reasoning... 5 sec · 1.0 KB")
 	m.steering = ""
 	send("text.delta", "answer")
 	check("writing... N ms · 0.0 KB")
@@ -252,9 +253,9 @@ func TestReasoningStatus(t *testing.T) {
 	send("step.started", "")
 	check("thinking... N ms")
 	send("reasoning.delta", "more")
-	check("thinking... N ms")
+	check("reasoning... N ms · 0.0 KB")
 	send("error", "test")
-	check("thinking... N ms")
+	check("reasoning... N ms · 0.0 KB")
 	send("reasoning.delta", "private")
 	send("turn.finished", "cancelled")
 	if m.last != "answer" {
