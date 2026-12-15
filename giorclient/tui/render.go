@@ -317,8 +317,14 @@ func (m *ui) layout() ([]string, int) {
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
 	}
-	if m.active != nil && h > 4 {
-		title := strings.Split(renderMarkdown(m.active.args[0].(string), w), "\n")
+	var heading string
+	if m.active != nil {
+		heading = m.active.args[0].(string)
+	} else if p != nil && p.command == "trust" {
+		heading = flat(p.title)
+	}
+	if heading != "" && h > 4 {
+		title := strings.Split(renderMarkdown(heading, w), "\n")
 		title = title[:min(len(title), h-4)]
 		lines = append(lines, title...)
 		h -= len(title)

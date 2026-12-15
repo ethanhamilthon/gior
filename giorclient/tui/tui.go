@@ -105,7 +105,10 @@ func newUI(ctx context.Context, o client.Options) *ui {
 	for _, v := range commands {
 		fmt.Fprintf(&help, "%s: %s\n", v.label, v.value)
 	}
-	o.Source += "\n" + fmt.Sprintf("require('gior').skill({name='commands',desc='Interactive commands',body=%q})", help.String())
+	o.Source += fmt.Sprintf(`local g=require('gior')
+local help=%q
+for _,c in ipairs(g.commands()) do help=help..'/'..c.name..': '..c.desc..'\n' end
+g.skill{name='commands',desc='Interactive commands',body=help}`, help.String())
 	m.requests = make(chan *interaction)
 	o.Module = m.module()
 	m.options = o
