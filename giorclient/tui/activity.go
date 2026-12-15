@@ -21,11 +21,9 @@ type progress struct {
 	removed, added            int
 }
 
-const statusSeparator = muted + " · " + reset
-
-func (p progress) status(prefix string, width int) string {
+func (p progress) status(t tokens, prefix string, width int) string {
 	if p.removed != 0 || p.added != 0 {
-		diff := fmt.Sprintf("%s\x1b[31m-%d%s/\x1b[32m+%d%s", statusSeparator, p.removed, muted, p.added, reset)
+		diff := fmt.Sprintf("%s · %s-%d%s/%s+%d%s", t.subtle, t.negative, p.removed, t.muted, t.positive, p.added, reset)
 		if ansi.StringWidth(prefix+diff) > width {
 			return prefix
 		}
@@ -42,7 +40,7 @@ func (p progress) status(prefix string, width int) string {
 		if c.n == 0 {
 			continue
 		}
-		part := fmt.Sprintf("%s%s%d %s%s", muted, sep, c.n, c.name, reset)
+		part := fmt.Sprintf("%s%s%d %s%s", t.muted, sep, c.n, c.name, reset)
 		if ansi.StringWidth(prefix+part) > width {
 			break
 		}

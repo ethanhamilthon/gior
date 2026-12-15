@@ -42,10 +42,10 @@ func TestTurnProgress(t *testing.T) {
 	event("step.started", "")
 	p := m.tracker.snapshot()
 	p.removed, p.added = 1, 100
-	if got := ansi.Strip(p.status(m.phaseStatus(), 80)); got != "[request 0 sec] · -1/+100 · 2 skill, 2 read, 3 search, 1 bash" {
+	if got := ansi.Strip(p.status(defaults, m.phaseStatus(), 80)); got != "[request 0 sec] · -1/+100 · 2 skill, 2 read, 3 search, 1 bash" {
 		t.Fatal(got)
 	}
-	if got := ansi.Strip(p.status("✓ 47 sec", 28)); got != "✓ 47 sec · -1/+100 · 2 skill" {
+	if got := ansi.Strip(p.status(defaults, "✓ 47 sec", 28)); got != "✓ 47 sec · -1/+100 · 2 skill" {
 		t.Fatal(got)
 	}
 	track("reset")
@@ -86,7 +86,7 @@ func TestContextProgress(t *testing.T) {
 	m.event(g.Event{Kind: "skill.read"})
 	m.event(g.Event{Kind: "drop", Change: &g.ContextChange{Images: 30}})
 	m.event(g.Event{Kind: "recover", Change: &g.ContextChange{Images: 2, Outputs: 1}})
-	if got := ansi.Strip(m.tracker.snapshot().status("22 sec", 80)); got != "22 sec · 1 skill · 30 drop, 3 recover" {
+	if got := ansi.Strip(m.tracker.snapshot().status(defaults, "22 sec", 80)); got != "22 sec · 1 skill · 30 drop, 3 recover" {
 		t.Fatal(got)
 	}
 }

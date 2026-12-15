@@ -25,7 +25,7 @@ func (e *editor) InsertMention(label, text string) {
 }
 
 // frame returns the raw length and the display and submission representations.
-func frame(s string, width int) (int, string, string) {
+func (t tokens) frame(s string, width int) (int, string, string) {
 	if !strings.HasPrefix(s, anchor) {
 		return 0, "", ""
 	}
@@ -47,10 +47,10 @@ func frame(s string, width int) (int, string, string) {
 	if width > 0 {
 		text = ansi.Truncate(text, width, "…")
 	}
-	return n, accent + text + "\x1b[39m", path
+	return n, t.accent + text + "\x1b[39m", path
 }
 
-func expandFrames(s string, width int) string {
+func (t tokens) expandFrames(s string, width int) string {
 	if !strings.Contains(s, anchor) {
 		return s
 	}
@@ -63,7 +63,7 @@ func expandFrames(s string, width int) string {
 		}
 		out.WriteString(s[:i])
 		s = s[i:]
-		n, display, value := frame(s, width)
+		n, display, value := t.frame(s, width)
 		switch {
 		case n == 0:
 			n = len(anchor)
@@ -79,7 +79,7 @@ func expandFrames(s string, width int) string {
 func previousUnit(s string) int {
 	if strings.HasSuffix(s, terminator) {
 		if i := strings.LastIndex(s, anchor); i >= 0 {
-			if n, _, _ := frame(s[i:], 0); i+n == len(s) {
+			if n, _, _ := defaults.frame(s[i:], 0); i+n == len(s) {
 				return i
 			}
 		}
@@ -88,7 +88,7 @@ func previousUnit(s string) int {
 	return len(s) - n
 }
 func nextUnit(s string) int {
-	if n, _, _ := frame(s, 0); n > 0 {
+	if n, _, _ := defaults.frame(s, 0); n > 0 {
 		return n
 	}
 	_, n := utf8.DecodeRuneInString(s)

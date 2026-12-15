@@ -177,9 +177,18 @@ func (c *Client) load(ctx context.Context, decision *bool) error {
 	if e = c.Load(ctx, "__builtin-"+o.Mode, mode); e != nil {
 		return e
 	}
-	if o.NoPlugins {
-		return nil
+	if !o.NoPlugins {
+		if err := c.loadPlugins(ctx); err != nil {
+			return err
+		}
 	}
+	if o.Mode == "tui" && o.Module["set_tokens"] != nil {
+		return c.Load(ctx, "__builtin-accent", map[string]string{"init": builtin["commands.accent"]})
+	}
+	return nil
+}
+func (c *Client) loadPlugins(ctx context.Context) error {
+	o := c.Options
 	global, local := filepath.Join(o.Home, "plugins"), filepath.Join(o.CWD, ".gior", "plugins")
 	for idx, root := range []string{global, local} {
 		if idx == 1 && global == local {

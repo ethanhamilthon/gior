@@ -79,19 +79,19 @@ func (s *imageStore) save(data []byte) (string, error) {
 func (m *ui) paste(image func(context.Context) ([]byte, error), text func() (string, error)) any {
 	data, err := image(m.ctx)
 	if err != nil {
-		return line("Clipboard image: " + err.Error())
+		return m.palette().line("Clipboard image: " + err.Error())
 	}
 	if len(data) == 0 {
 		s, err := text()
 		if err != nil {
-			return line(err.Error())
+			return m.palette().line(err.Error())
 		}
 		m.input.InsertString(s)
 		return nil
 	}
 	path, err := m.images.save(data)
 	if err != nil {
-		return line("Clipboard image: " + err.Error())
+		return m.palette().line("Clipboard image: " + err.Error())
 	}
 	m.input.InsertMention(filepath.Base(path), path)
 	m.input.InsertString(" ")

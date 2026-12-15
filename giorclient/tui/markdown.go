@@ -15,6 +15,7 @@ import (
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 type markdownBuffer struct {
+	tokens
 	data       []byte
 	fence      string
 	plainFence bool
@@ -22,8 +23,8 @@ type markdownBuffer struct {
 	nextItem   int
 }
 
-func renderMarkdown(s string, width int) string {
-	b := markdownBuffer{data: []byte(s)}
+func (t tokens) renderMarkdown(s string, width int) string {
+	b := markdownBuffer{tokens: t, data: []byte(s)}
 	return b.drain(width, true)
 }
 
@@ -150,7 +151,7 @@ func (b *markdownBuffer) drain(width int, final bool) string {
 			}
 		}
 	}
-	r := mdRenderer{src: src}
+	r := mdRenderer{tokens: b.tokens, src: src}
 	var blocks []string
 	for n := doc.FirstChild(); n != keep; n = n.NextSibling() {
 		if s := r.block(n, max(1, width-1)); s != "" {
@@ -186,5 +187,5 @@ func (b *markdownBuffer) codeLine(width int, final bool) string {
 			code.Info = nil
 		}
 	}
-	return (mdRenderer{src: src}).block(code, max(1, width-1))
+	return (mdRenderer{tokens: b.tokens, src: src}).block(code, max(1, width-1))
 }

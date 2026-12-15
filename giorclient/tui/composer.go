@@ -145,11 +145,11 @@ type inputRow struct {
 }
 
 // Byte offsets stay aligned with the draft: tabs occupy one cell.
-func (e editor) rows(width int) ([]inputRow, int, int) {
+func (e editor) rows(width int, t tokens) ([]inputRow, int, int) {
 	s := strings.ReplaceAll(e.raw(), "\t", " ")
 	rows := wrapRows(s, width, true)
 	for i := range rows {
-		rows[i].text = expandFrames(rows[i].text, width)
+		rows[i].text = t.expandFrames(rows[i].text, width)
 	}
 	last := rows[len(rows)-1]
 	if ansi.StringWidth(last.text) >= width {
@@ -159,14 +159,14 @@ func (e editor) rows(width int) ([]inputRow, int, int) {
 	for current > 0 && rows[current].start > len(e.left) {
 		current--
 	}
-	return rows, current, ansi.StringWidth(expandFrames(s[rows[current].start:len(e.left)], width))
+	return rows, current, ansi.StringWidth(t.expandFrames(s[rows[current].start:len(e.left)], width))
 }
 
 // Keep source offsets for cursor motion. Only discard the whitespace used
 // as a break; indentation and explicit newlines are part of the content.
 func wordRows(s string, width int) []inputRow { return wrapRows(s, width, false) }
 func draftCluster(s string, width int) (string, int) {
-	if n, label, _ := frame(s, width); n > 0 {
+	if n, label, _ := defaults.frame(s, width); n > 0 {
 		return s[:n], ansi.StringWidth(label)
 	}
 	return ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
@@ -217,7 +217,7 @@ func wrapRows(s string, width int, draft bool) []inputRow {
 }
 
 func (e *editor) vertical(width, delta int) bool {
-	rows, i, col := e.rows(width)
+	rows, i, col := e.rows(width, defaults)
 	if len(rows) == 1 {
 		return false
 	}

@@ -56,7 +56,16 @@ func (m *ui) choices() []choice {
 }
 func (m *ui) module() g.Module {
 	mod := g.Module{}
-	for _, op := range []string{"pick", "ask", "render", "append_input"} {
+	mod["set_tokens"] = func(c g.CallContext, args []any) (any, error) {
+		if c.Package != "__builtin-accent" || len(args) != 1 {
+			return nil, fmt.Errorf("reserved callback")
+		}
+		values, _ := args[0].(map[string]any)
+		t := resolveTokens(values)
+		m.saved.Store(&t)
+		return nil, nil
+	}
+	for _, op := range []string{"accent", "pick", "ask", "render", "append_input"} {
 		mod[op] = func(c g.CallContext, args []any) (any, error) {
 			if len(args) == 0 {
 				return nil, fmt.Errorf("%s expects text", op)
@@ -97,7 +106,7 @@ func (m *ui) receive(q *interaction) string {
 	switch q.op {
 	case "render":
 		q.reply <- nil
-		return m.message(renderMarkdown(s, m.width))
+		return m.message(m.palette().renderMarkdown(s, m.width))
 	case "append_input":
 		if m.steering != nil {
 			defer m.cancelEditedSteering(m.input)
@@ -133,7 +142,9 @@ func (m *ui) nextRequest() <-chan struct{} {
 		}
 		m.active = q
 		m.answer.Reset()
-		if q.op == "pick" {
+		if q.op == "accent" {
+			m.pickAccent()
+		} else if q.op == "pick" {
 			var all []choice
 			for i, v := range q.args[1].([]any) {
 				all = append(all, choice{fmt.Sprint(v), strconv.Itoa(i + 1)})
@@ -151,9 +162,14 @@ func (m *ui) respond(k key) any {
 		m.respondWith(nil)
 	case "enter":
 		if m.pick == nil {
-			m.respondWith(expandFrames(m.answer.raw(), 0))
+			m.respondWith(m.palette().expandFrames(m.answer.raw(), 0))
 		} else if len(m.pick.matches) > 0 {
-			i, _ := strconv.Atoi(m.pick.matches[m.pick.index].value)
+			v := m.pick.matches[m.pick.index].value
+			if m.active.op == "accent" {
+				m.respondWith(v)
+				return nil
+			}
+			i, _ := strconv.Atoi(v)
 			m.respondWith(i)
 		}
 	default:

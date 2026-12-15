@@ -18,7 +18,7 @@ type picker struct {
 
 func (m *ui) choose(title, command string, all []choice) any {
 	if len(all) == 0 {
-		return line("No " + title)
+		return m.palette().line("No " + title)
 	}
 	p := &picker{title: title, command: command, all: all}
 	p.filter()
@@ -75,7 +75,7 @@ func (m *ui) selection(k key) any {
 		}
 		cmd, err := m.submit(p.command + " " + selected)
 		if err != nil {
-			return line(err.Error())
+			return m.palette().line(err.Error())
 		}
 		return cmd
 	case "backspace":

@@ -12,10 +12,12 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-type mdRenderer struct{ src []byte }
+type mdRenderer struct {
+	tokens
+	src []byte
+}
 
 const bold = "\x1b[1m"
-const lightGray = "\x1b[38;2;192;192;192m"
 
 func wrapMD(s string, w int) string {
 	rows := wordRows(strings.ReplaceAll(s, "\t", "    "), max(1, w))
@@ -61,13 +63,13 @@ func (r mdRenderer) block(node ast.Node, w int) string {
 	case *ast.Heading:
 		style := bold
 		if n.Level <= 2 {
-			style += accent
+			style += r.accent
 		}
 		return wrapMD(style+r.inlines(n, style)+reset, w)
 	case *ast.ThematicBreak:
-		return muted + strings.Repeat("─", w) + reset
+		return r.subtle + strings.Repeat("─", w) + reset
 	case *ast.Blockquote:
-		bar := muted + "│ " + reset
+		bar := r.subtle + "│ " + reset
 		if w < 4 {
 			bar = ""
 		}
@@ -84,7 +86,7 @@ func (r mdRenderer) block(node ast.Node, w int) string {
 				indent = 0
 				tag = ""
 			}
-			items = append(items, prefixLines(r.children(child, w-indent), accent+tag+reset, spaces(indent)))
+			items = append(items, prefixLines(r.children(child, w-indent), r.accent+tag+reset, spaces(indent)))
 		}
 		return strings.Join(items, "\n")
 	case *ast.CodeBlock, *ast.FencedCodeBlock:
@@ -93,13 +95,13 @@ func (r mdRenderer) block(node ast.Node, w int) string {
 			lang = string(f.Language(r.src))
 		}
 		code := strings.TrimSuffix(string(n.Lines().Value(r.src)), "\n")
-		bar := muted + "│ " + reset
+		bar := r.subtle + "│ " + reset
 		if w < 4 {
 			bar = ""
 		}
-		body := prefixLines(wrapMD(highlight(code, lang), w-ansi.StringWidth(bar)), bar, bar)
+		body := prefixLines(wrapMD(r.highlight(code, lang), w-ansi.StringWidth(bar)), bar, bar)
 		if lang != "" {
-			body = wrapMD(muted+lang+reset, w) + "\n" + body
+			body = wrapMD(r.muted+lang+reset, w) + "\n" + body
 		}
 		return body
 	case *ast.HTMLBlock:
@@ -150,7 +152,7 @@ func (r mdRenderer) inlines(parent ast.Node, style string) string {
 			}
 			continue
 		case *ast.CodeSpan:
-			b.WriteString(accent)
+			b.WriteString(r.accent)
 			for t := n.FirstChild(); t != nil; t = t.NextSibling() {
 				b.WriteString(strings.ReplaceAll(string(t.(*ast.Text).Value(r.src)), "\n", " "))
 			}
@@ -187,7 +189,7 @@ func linkText(label, url, style string) string {
 	return s
 }
 
-func highlight(code, lang string) string {
+func (r mdRenderer) highlight(code, lang string) string {
 	if lang == "" {
 		return code
 	}
@@ -204,11 +206,11 @@ func highlight(code, lang string) string {
 		color := ""
 		switch {
 		case t.Type.InCategory(chroma.Comment):
-			color = muted
+			color = r.muted
 		case t.Type.InCategory(chroma.Keyword), t.Type.InSubCategory(chroma.NameFunction):
-			color = accent
+			color = r.accent
 		case t.Type.InSubCategory(chroma.LiteralString), t.Type.InSubCategory(chroma.LiteralNumber):
-			color = lightGray
+			color = r.secondary
 		}
 		b.WriteString(color)
 		b.WriteString(t.Value)
@@ -261,10 +263,10 @@ func (r mdRenderer) table(t *ext.Table, w int) string {
 		for _, size := range widths {
 			parts = append(parts, strings.Repeat("─", size+2))
 		}
-		return muted + left + strings.Join(parts, mid) + right + reset
+		return r.subtle + left + strings.Join(parts, mid) + right + reset
 	}
 	lines := []string{border("┌", "┬", "┐")}
-	bar := muted + "│" + reset
+	bar := r.subtle + "│" + reset
 	for j, row := range rows {
 		cells := make([][]string, len(row))
 		height := 1

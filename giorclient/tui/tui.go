@@ -10,12 +10,14 @@ import (
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"time"
 	"unicode"
 )
 
 type ui struct {
+	saved                            atomic.Pointer[tokens]
 	exclude                          []string
 	noPlugins                        bool
 	phase                            phase
@@ -67,16 +69,16 @@ func clean(s string) string {
 		return r
 	}, s)
 }
-func notice(action, value string) string {
-	return system(strings.TrimSpace(action + " " + flat(value)))
+func (t tokens) notice(action, value string) string {
+	return t.system(strings.TrimSpace(action + " " + flat(value)))
 }
-func system(s string) string {
+func (t tokens) system(s string) string {
 	for strings.HasPrefix(s, "# ") {
 		s = strings.TrimPrefix(s, "# ")
 	}
-	return muted + "-- " + s + reset
+	return t.muted + "-- " + s + reset
 }
-func line(s string) any { return system(flat(s)) }
+func (t tokens) line(s string) any { return t.system(flat(s)) }
 func Run(ctx context.Context, o client.Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	m := newUI(ctx, o)
@@ -130,7 +132,7 @@ func (m *ui) start(o client.Options) error {
 					log.WriteString("\n" + m.userBlock(r.Text))
 				}
 			case "assistant":
-				if s := renderMarkdown(r.Text, m.width); s != "" {
+				if s := m.palette().renderMarkdown(r.Text, m.width); s != "" {
 					fmt.Fprintf(&log, "\n%s\n", s)
 				}
 			}
@@ -147,7 +149,7 @@ func (m *ui) start(o client.Options) error {
 
 	m.initial = ""
 	if o.ID != "" {
-		m.initial = notice("resumed session", m.a.Info().ID) + "\n" + log.String()
+		m.initial = m.palette().notice("resumed session", m.a.Info().ID) + "\n" + log.String()
 	}
 	if m.a.Info().Provider == "" {
 		m.initial += welcome + "\n"
@@ -175,7 +177,7 @@ func (m *ui) update(msg any) any {
 		}
 		if v.err != nil {
 			m.pick = nil
-			return line(v.err.Error())
+			return m.palette().line(v.err.Error())
 		}
 		m.pick.dirs = v.dirs
 
@@ -185,15 +187,15 @@ func (m *ui) update(msg any) any {
 	case loaded:
 		m.loading = false
 		if v.err != nil {
-			return line(v.err.Error())
+			return m.palette().line(v.err.Error())
 		}
 		m.trustPicker()
-		return line("Packages reloaded")
+		return m.palette().line("Packages reloaded")
 	case finished:
 		m.running = slices.DeleteFunc(m.running, func(e *g.Execution) bool { return e == v.exec })
 		m.a.Refresh(m.ctx)
 		if v.err != nil && !errors.Is(v.err, context.Canceled) {
-			return line(v.err.Error())
+			return m.palette().line(v.err.Error())
 		}
 		return nil
 	case key:
@@ -259,7 +261,7 @@ func (m *ui) update(msg any) any {
 			}
 		case "ctrl+d":
 			if m.busy {
-				return line(g.ErrBusy.Error())
+				return m.palette().line(g.ErrBusy.Error())
 			}
 			if m.input.raw() == "" {
 				return quit{}
@@ -301,7 +303,7 @@ func (m *ui) update(msg any) any {
 			}
 			cmd, err := m.submit(text)
 			if err != nil {
-				return line("error: " + err.Error())
+				return m.palette().line("error: " + err.Error())
 			}
 			if name, _, _ := strings.Cut(text, " "); name != "/connect" {
 				m.history = append(m.history, history)
@@ -367,7 +369,7 @@ func (m *ui) submit(text string) (any, error) {
 			return nil, err
 		}
 		if cmd == "/new" {
-			return notice("new session", m.a.Info().ID), nil
+			return m.palette().notice("new session", m.a.Info().ID), nil
 		}
 		return m.initial, nil
 	default:

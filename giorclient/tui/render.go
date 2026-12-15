@@ -20,6 +20,7 @@ func (m *ui) eventFrame(e g.Event) (string, bool) {
 }
 
 func (m *ui) event(e g.Event) string {
+	t := m.palette()
 	if e.Kind == "input.accepted" || e.Kind == "input.rejected" {
 		if m.awaitingFirst {
 			m.awaitingFirst = false
@@ -53,7 +54,7 @@ func (m *ui) event(e g.Event) string {
 		m.markdown = markdownBuffer{}
 		m.provisional.Reset()
 	case "stream.retry":
-		return m.message(system("Reconnecting... " + flat(e.Text)))
+		return m.message(t.system("Reconnecting... " + flat(e.Text)))
 	case "step.started":
 		m.beginPhase(request)
 		m.streaming = true
@@ -87,15 +88,15 @@ func (m *ui) event(e g.Event) string {
 	case "input.rejected":
 		if e.Text == "" {
 			if m.tracker.takeImage() != "" {
-				return m.flush() + m.message(system("Not sent: image"))
+				return m.flush() + m.message(t.system("Not sent: image"))
 			}
 		}
-		return m.flush() + m.message(system("Not sent: "+flat(e.Text)))
+		return m.flush() + m.message(t.system("Not sent: "+flat(e.Text)))
 	case "error":
 		m.reportedError = true
-		return m.flush() + m.message(system("error: "+flat(e.Text)))
+		return m.flush() + m.message(t.negative+"-- error: "+flat(e.Text)+reset)
 	case "warning", "activity", "notice":
-		return m.message(system(flat(e.Text)))
+		return m.message(t.system(flat(e.Text)))
 	case "turn.finished":
 		m.stepUsage = nil
 		m.busy = false
@@ -112,11 +113,11 @@ func (m *ui) event(e g.Event) string {
 		out := m.flush()
 		if e.Text != "completed" {
 			if e.Text != "failed" || !m.reportedError {
-				out += m.message(system(flat(e.Text)))
+				out += m.message(t.system(flat(e.Text)))
 			}
 			m.reportedError = false
 		} else if !started.IsZero() {
-			out += m.message(m.tracker.snapshot().status(timer("✓", time.Since(started)), max(0, m.width-1)))
+			out += m.message(m.tracker.snapshot().status(t, t.timer("✓", time.Since(started)), max(0, m.width-1)))
 		}
 
 		return out
@@ -139,6 +140,7 @@ func (m *ui) message(s string) string {
 }
 
 func (m *ui) reply(delta string, final bool) string {
+	m.markdown.tokens = m.palette()
 	s, same := m.markdown.fragments(delta, m.width, final)
 	if same && s != "" {
 		return s + "\n"
@@ -183,23 +185,19 @@ func cachePercent(cached, base int) string {
 }
 func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
-const (
-	accent        = "\x1b[38;2;196;181;253m"
-	muted         = "\x1b[38;2;125;125;125m"
-	frameInterval = 100 * time.Millisecond
-)
+const frameInterval = 100 * time.Millisecond
 
-func activity(elapsed time.Duration) string {
+func (t tokens) activity(elapsed time.Duration) string {
 	frames := [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
-	return timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
+	return t.timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
 func formatElapsed(d time.Duration) string {
 	return strconv.FormatInt(int64(d/time.Second), 10) + " sec"
 }
-func timer(symbol string, elapsed time.Duration) string {
-	return fmt.Sprintf("%s%s \x1b[1m%s%s", accent, symbol, formatElapsed(elapsed), reset)
+func (t tokens) timer(symbol string, elapsed time.Duration) string {
+	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
 }
-func footer(info g.Info, w int) string {
+func (t tokens) footer(info g.Info, w int) string {
 	model := flat(info.Model)
 	if model != "" {
 		effort := flat(info.Effort)
@@ -216,7 +214,7 @@ func footer(info g.Info, w int) string {
 		stats = ""
 	}
 	model = ansi.Truncate(model, max(0, w-ansi.StringWidth(stats)-1), "…")
-	return muted + model + spaces(w-ansi.StringWidth(model)-ansi.StringWidth(stats)) + stats + reset
+	return t.muted + model + spaces(w-ansi.StringWidth(model)-ansi.StringWidth(stats)) + stats + reset
 }
 func up(n int) string {
 	if n <= 0 {
@@ -227,17 +225,15 @@ func up(n int) string {
 
 const reset = "\x1b[0m"
 
-const fieldBG = "\x1b[48;2;32;32;32m"
-
-func field(rows []inputRow, w, pad int) []string {
-	blank := fieldBG + spaces(w) + reset
+func (t tokens) field(rows []inputRow, w, pad int) []string {
+	blank := t.surface + spaces(w) + reset
 	var lines []string
 	if pad > 0 {
 		lines = append(lines, blank)
 	}
 	for _, row := range rows {
 		s := ansi.Truncate(" "+row.text, w, "")
-		lines = append(lines, fieldBG+s+spaces(w-ansi.StringWidth(s))+reset)
+		lines = append(lines, t.surface+s+spaces(w-ansi.StringWidth(s))+reset)
 	}
 	if pad > 0 {
 		lines = append(lines, blank)
@@ -245,8 +241,9 @@ func field(rows []inputRow, w, pad int) []string {
 	return lines
 }
 func (m *ui) userBlock(text string) string {
-	rows, _, _ := (editor{left: clean(text)}).rows(m.inputWidth())
-	return strings.Join(field(rows, max(0, m.width-1), 1), "\n") + "\n"
+	t := m.palette()
+	rows, _, _ := (editor{left: clean(text)}).rows(m.inputWidth(), t)
+	return strings.Join(t.field(rows, max(0, m.width-1), 1), "\n") + "\n"
 }
 
 type phase int
@@ -271,30 +268,33 @@ func (m *ui) countDelta(p phase, text string) {
 	m.written += len(text)
 }
 func (m *ui) phaseStatus() string {
+	t := m.palette()
 	label := [...]string{"request", "reasoning", "stream", "code"}[m.phase]
 	metrics := formatElapsed(time.Since(m.phaseStarted))
 	if m.phase != request {
 		kb := strconv.FormatFloat(float64(m.written)/1024, 'f', 1, 64)
 		metrics += "/" + strings.TrimSuffix(kb, ".0") + " KB"
 	}
-	return muted + "[" + reset + label + muted + " " + metrics + "]" + reset
+	return t.muted + "[" + reset + label + t.muted + " " + metrics + "]" + reset
 }
 
 type composerCache struct {
+	accent          string
 	editor          editor
 	width, row, col int
 	rows            []inputRow
 }
 
-func (m *ui) composerRows(e editor) ([]inputRow, int, int) {
+func (m *ui) composerRows(e editor, t tokens) ([]inputRow, int, int) {
 	width := m.inputWidth()
 	if m.active != nil || m.pick != nil {
-		return e.rows(width)
+		return e.rows(width, t)
 	}
 	c := &m.wrapped
-	if c.width != width || c.editor != e {
+	if c.width != width || c.editor != e || c.accent != t.accent {
+		c.accent = t.accent
 		c.editor, c.width = e, width
-		c.rows, c.row, c.col = e.rows(width)
+		c.rows, c.row, c.col = e.rows(width, t)
 	}
 	return c.rows, c.row, c.col
 }
@@ -303,6 +303,13 @@ func (m *ui) layout() ([]string, int) {
 	w := max(0, m.width-1)
 	e := m.input
 	p := m.pick
+	t := m.palette()
+	saved := t.accent
+	if p != nil && p.command == "accent" && len(p.matches) > 0 {
+		if a := color(p.matches[p.index].value, false); a != "" {
+			t.accent = a
+		}
+	}
 	if m.active != nil && m.active.op == "ask" {
 		e = m.answer
 	} else if p == nil {
@@ -312,18 +319,18 @@ func (m *ui) layout() ([]string, int) {
 	} else {
 		e = editor{left: quoteLiteral.Replace(inline(p.query))}
 	}
-	rows, i, col := m.composerRows(e)
+	rows, i, col := m.composerRows(e, t)
 	h := max(1, m.height-2)
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
 		p := m.tracker.snapshot()
-		prefix := activity(time.Since(m.started)) + statusSeparator + m.phaseStatus()
+		prefix := t.activity(time.Since(m.started)) + t.subtle + " · " + reset + m.phaseStatus()
 		suffix := ""
 		if m.steering != nil {
-			suffix = statusSeparator + accent + "steering..." + reset
+			suffix = t.subtle + " · " + reset + t.accent + "steering..." + reset
 		}
 		available := max(0, w-ansi.StringWidth(suffix))
-		status := ansi.Truncate(p.status(prefix, available), available, "…") + suffix
+		status := ansi.Truncate(p.status(t, prefix, available), available, "…") + suffix
 		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
 		h -= len(lines)
 	}
@@ -343,7 +350,7 @@ func (m *ui) layout() ([]string, int) {
 	}
 	var title []string
 	if heading != "" && room > 0 {
-		if rendered := renderMarkdown(heading, w); rendered != "" {
+		if rendered := t.renderMarkdown(heading, w); rendered != "" {
 			title = strings.Split(rendered, "\n")
 			room--
 		}
@@ -384,8 +391,11 @@ func (m *ui) layout() ([]string, int) {
 			marker := "  "
 			if j < len(p.matches) {
 				label = flat(p.matches[j].label)
+				if p.command == "accent" {
+					label = accentLabel(p.matches[j], saved)
+				}
 				if j == p.index {
-					marker = accent + ">" + reset + " "
+					marker = t.accent + ">" + reset + " "
 				}
 			}
 			menu = append(menu, ansi.Truncate(marker+label, w, "")+reset)
@@ -398,7 +408,7 @@ func (m *ui) layout() ([]string, int) {
 	first := max(0, min(i-limit/2, len(rows)-limit))
 	last := min(len(rows), first+limit)
 	m.cursorRow = len(lines) + pad + i - first
-	lines = append(lines, field(rows[first:last], w, pad)...)
+	lines = append(lines, t.field(rows[first:last], w, pad)...)
 	lines = append(lines, menu...)
 	if bar > 0 {
 		var info g.Info
@@ -408,7 +418,7 @@ func (m *ui) layout() ([]string, int) {
 		if m.stepUsage != nil {
 			info.Usage = *m.stepUsage
 		}
-		lines = append(lines, footer(info, w))
+		lines = append(lines, t.footer(info, w))
 	}
 	return lines, max(1, min(col+2, m.width))
 }
@@ -422,6 +432,7 @@ type display struct {
 }
 
 func (d *display) draw(m *ui, text string) string {
+	fieldBG := m.palette().surface
 	lines, col := m.layout()
 	repaintInput := m.repaintInput
 	m.repaintInput = false
@@ -461,7 +472,7 @@ func (d *display) draw(m *ui, text string) string {
 	}
 	resize := d.width != m.width || d.height != m.height || prevBottom+len(d.lines) != bottom+len(lines)
 	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.active == nil {
-		if frame, ok := d.inputDiff(lines, m.cursorRow, col); ok {
+		if frame, ok := d.inputDiff(fieldBG, lines, m.cursorRow, col); ok {
 			d.lines, d.col = lines, col
 			return frame
 		}
@@ -524,7 +535,7 @@ func horizontal(delta int) string {
 
 // Write a single run of changed cells directly, without clearing the row or
 // synchronizing a whole frame. Keep the normal renderer for complex changes.
-func (d *display) inputDiff(lines []string, i, col int) (string, bool) {
+func (d *display) inputDiff(fieldBG string, lines []string, i, col int) (string, bool) {
 	for j, line := range lines {
 		if i != j && line != d.lines[j] {
 			return "", false
