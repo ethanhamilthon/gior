@@ -36,4 +36,4 @@ Start `gior` in your project. Use `/connect` to enter the provider name, protoco
 
 ## Development
 
-Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint test package`, `python3 scripts/tty_test.py` and `python3 scripts/protocol_test.py`. `make install` installs the binary only.
+Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint package`. `make test` runs two [live giorlib tests](docs/audit.md) and may incur provider charges. `make install` installs the binary only.

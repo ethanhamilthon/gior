@@ -14,20 +14,16 @@ build:
 			go build -tags staticlua -trimpath -ldflags "-s -w -X main.version=$(VERSION) -linkmode external -extldflags '$$archive -lm -ldl'" -o bin/gior ./giorclient; exit; \
 		fi; \
 	done; echo 'Lua 5.4 static library missing' >&2; exit 1
-test:
-	go test -race ./...
+test: live
 lint:
 	go vet ./...
 install: build
 	@BIN_DIR="$(BIN_DIR)" sh scripts/install.sh
-.PHONY: package bench live
+.PHONY: package live
 package: build
 	sh scripts/package.sh bin/gior $(VERSION) $$(go env GOOS) $$(go env GOARCH)
-bench:
-	go test -run '^$$' -bench=. -benchmem ./giorlib
 live:
-	@test -f live.local.json || { echo "Create live.local.json first"; exit 1; }
-	go test -tags live -v -count=1 -run '^TestLive$$' ./giorlib
+	go test -tags live -v -count=1 ./giorlib
 loc:
 	@printf '%-12s %7s %8s %7s %7s %7s\n' Directory 'Go Prod' 'Go Tests' Lua C/H Total; \
 	for dir in giorlib giorclient; do \

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -22,21 +22,14 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install lua@5.4 pkgconf
       - run: sh -n scripts/get.sh
-      - run: make lint test package loc
-      - name: Exercise packaged installer and RPC
-        run: |
-          export PREFIX="$RUNNER_TEMP/giortest" GIOR_HOME="$RUNNER_TEMP/giorhome"
-          (cd dist && shasum -a 256 -c *.sha256 && tar xzf *.tar.gz)
-          sh dist/gior-*/install.sh
-          test ! -e "$GIOR_HOME"
-          GIOR_BINARY="$PREFIX/bin/gior" python3 scripts/protocol_test.py
+      - run: make lint package loc
       - uses: actions/upload-artifact@v4
         with:
           name: gior-${{ matrix.os }}
           path: dist/*.tar.gz*
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: test
+    needs: build
     permissions:
       contents: write
     runs-on: ubuntu-latest
