@@ -21,6 +21,7 @@ type Options struct {
 	NoPlugins                                    bool
 	ExcludeBuiltins                              []string
 	Track                                        func(context.Context, []any) (any, error) `json:"-"`
+	NativeHelp                                   string                                    `json:"-"`
 	Source                                       string                                    `json:"-"`
 	Module                                       g.Module                                  `json:"-"`
 }
@@ -155,21 +156,25 @@ func (c *Client) load(ctx context.Context, decision *bool) error {
 		return e
 	}
 	switch o.Mode {
-	case "tui", "rpc", "acp":
+	case "rpc", "acp":
 		builtin["init"] += fmt.Sprintf("\nrequire(%q)", "skills."+o.Mode)
 	}
 	if e = c.Load(ctx, "__builtin-client", builtin); e != nil {
 		return e
 	}
 	source := o.Source
+	mode := map[string]string{}
 	if o.Mode == "tui" {
+		mode["skills.tui"] = builtin["skills.tui"]
+		source += fmt.Sprintf("\nrequire('skills.tui')(%q)\n", o.NativeHelp)
 		source += fmt.Sprintf("\nlocal data=require('gior').data;local k=%q\n", "trust:"+o.CWD)
 		if decision != nil {
 			source += fmt.Sprintf("data.update(k,%t)\n", *decision)
 		}
 		source += "require('client').set_trust(data.get(k))"
 	}
-	if e = c.Load(ctx, "__builtin-"+o.Mode, map[string]string{"init": source}); e != nil {
+	mode["init"] = source
+	if e = c.Load(ctx, "__builtin-"+o.Mode, mode); e != nil {
 		return e
 	}
 	if o.NoPlugins {

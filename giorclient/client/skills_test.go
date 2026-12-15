@@ -25,7 +25,7 @@ func TestBuiltinSkills(t *testing.T) {
 					return
 				}
 				system := req.Messages[0].Content
-				for _, name := range []string{"gior", "plugins", "tui", "rpc", "acp"} {
+				for _, name := range []string{"gior", "plugins", "tui", "rpc", "acp", "commands"} {
 					want := name == mode || name == "gior" || name == "plugins"
 					if strings.Contains(system, "\n"+name+": ") != want {
 						t.Errorf("skill %s: expected advertised=%v", name, want)
@@ -34,6 +34,9 @@ func TestBuiltinSkills(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				if req.Messages[len(req.Messages)-1].Role == "user" {
 					code := fmt.Sprintf(`print(#skill('gior') > 0, skill('plugins'):find('send_image',1,true) ~= nil, #skill('%s') > 0)`, mode)
+					if mode == "tui" {
+						code += `; assert(skill('tui'):find('/new:',1,true) and skill('tui'):find('/connect:',1,true))`
+					}
 					args, _ := json.Marshal(map[string]string{"code": code})
 					fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"id":"read","function":{"name":"lua","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", args)
 				} else {
@@ -43,7 +46,8 @@ func TestBuiltinSkills(t *testing.T) {
 			defer server.Close()
 			ctx := t.Context()
 			o := Options{Home: t.TempDir(), CWD: t.TempDir(), Mode: mode, NoPlugins: true, Provider: "fake", Model: "demo",
-				Source: fmt.Sprintf(`local g=require('gior'); if #g.provider.list()==0 then g.provider.create{name='fake',protocol='chat',url=%q,discover=false} end`, server.URL)}
+				NativeHelp: "/new: start a new session\n",
+				Source:     fmt.Sprintf(`local g=require('gior'); if #g.provider.list()==0 then g.provider.create{name='fake',protocol='chat',url=%q,discover=false} end`, server.URL)}
 			c, err := Open(ctx, o)
 			if err != nil {
 				t.Fatal(err)
