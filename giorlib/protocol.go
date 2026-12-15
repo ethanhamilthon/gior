@@ -294,7 +294,8 @@ func (s *stream) consume(v object) error {
 		return providerFailure(v)
 	case "message_start":
 		u = obj(obj(v["message"])["usage"])
-		s.usage.Input = number(u["input_tokens"]) + number(u["cache_read_input_tokens"]) + number(u["cache_creation_input_tokens"])
+		s.usage.CacheWrite = number(u["cache_creation_input_tokens"])
+		s.usage.Input = number(u["input_tokens"]) + number(u["cache_read_input_tokens"]) + s.usage.CacheWrite
 		s.cache(u["cache_read_input_tokens"])
 	case "content_block_start":
 		c := obj(v["content_block"])

@@ -99,3 +99,15 @@ g.fn('switch_model',function() g.session.update{model='second'} end)`}); err != 
 		}
 	}
 }
+func TestStepPrices(t *testing.T) {
+	var total Usage
+	total.addCost(Usage{Input: 1000000, Cached: 600000, CacheWrite: 100000, Output: 100000}, object{"input": 2.0, "output": 10.0, "cache_read": 0.5, "cache_write": 3.0})
+	total.addCost(Usage{Input: 100000, Cached: 50000}, object{"input": 8.0, "output": 40.0})
+	if !total.HasCost || total.PartialCost || total.CostUSD != 3 {
+		t.Fatal(total)
+	}
+	total.addCost(Usage{Input: 10}, nil)
+	if !total.PartialCost || total.CostUSD != 3 {
+		t.Fatal(total)
+	}
+}

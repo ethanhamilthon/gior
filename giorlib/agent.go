@@ -510,6 +510,8 @@ func (a *Turn) step(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	i = a.info
+	i.Usage.addCost(u, obj(p.Models[i.Model]["price"]))
+	i.Usage.CacheWrite += u.CacheWrite
 	i.Usage.Input += u.Input
 	i.Usage.Output += u.Output
 	i.Usage.Cached += u.Cached

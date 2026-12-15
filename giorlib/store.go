@@ -20,7 +20,13 @@ type Info struct {
 	ID, Title, CWD, Provider, Model, Effort string
 	Usage                                   Usage
 }
-type Usage struct{ Input, Output, Cached, CacheBase, Context, LastCached, LastCacheBase int }
+type Usage struct {
+	Input, Output, Cached, CacheBase, Context, LastCached, LastCacheBase int
+	CacheWrite                                                           int     `json:",omitempty"`
+	CostUSD                                                              float64 `json:",omitempty"`
+	HasCost                                                              bool    `json:",omitempty"`
+	PartialCost                                                          bool    `json:",omitempty"`
+}
 type provider struct {
 	Headers             map[string]string `json:",omitempty"`
 	Models              map[string]object `json:",omitempty"`
@@ -199,4 +205,32 @@ func (r *Runtime) setData(ctx context.Context, key string, v any) error {
 	}
 	_, e = r.db.ExecContext(ctx, "INSERT OR REPLACE INTO data VALUES(?,?)", key, string(raw))
 	return e
+}
+
+// Charge each step at its own model's configured USD per million tokens.
+// Input includes both cache reads and writes. Missing cache rates use input.
+func (total *Usage) addCost(step Usage, price object) {
+	if step.Input == 0 && step.Output == 0 {
+		return
+	}
+	if !total.HasCost && (total.Input != 0 || total.Output != 0) {
+		total.PartialCost = true
+	}
+	input, inOK := price["input"].(float64)
+	output, outOK := price["output"].(float64)
+	if !inOK || !outOK {
+		total.PartialCost = true
+		return
+	}
+	read, ok := price["cache_read"].(float64)
+	if !ok {
+		read = input
+	}
+	write, ok := price["cache_write"].(float64)
+	if !ok {
+		write = input
+	}
+	plain := max(0, step.Input-step.Cached-step.CacheWrite)
+	total.CostUSD += (float64(plain)*input + float64(step.Cached)*read + float64(step.CacheWrite)*write + float64(step.Output)*output) / 1_000_000
+	total.HasCost = true
 }
