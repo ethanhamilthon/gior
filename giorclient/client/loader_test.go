@@ -3,7 +3,6 @@ package client
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -74,29 +73,4 @@ func TestPluginRootsAndTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(open(opts), "global")
-}
-func TestOfficialPlugins(t *testing.T) {
-	ctx := t.Context()
-	home := t.TempDir()
-	root, err := filepath.Abs("../../plugins")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink(root, filepath.Join(home, "plugins")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("HERDR_PANE_ID", "")
-	t.Setenv("REX_PANE_ID", "")
-	c, err := Open(ctx, Options{Mode: "tui", Home: home, CWD: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	if err = c.Reload(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(c.Plugins(), ","); got != "autorename,herdr,local,rex,skills" {
-		t.Fatal(got)
-	}
 }

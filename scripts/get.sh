@@ -2,7 +2,6 @@
 # Download, verify and install the latest Gior release:
 #   curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
 # Environment: GIOR_VERSION (e.g. 0.0.1, default latest), PREFIX or BIN_DIR (default ~/.local/bin),
-# GIOR_HOME (default ~/.gior; official plugins are copied only if <home>/plugins does not exist).
 set -eu
 repo=ethanhamilthon/gior
 fail() { printf 'gior: %s\n' "$*" >&2; exit 1; }
@@ -46,13 +45,6 @@ else fail 'sha256sum or shasum is required'; fi
 (cd "$tmp" && $check "$name.tar.gz.sha256" >/dev/null) || fail 'checksum mismatch'
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
 sh "$tmp/$name/install.sh"
-
-home=${GIOR_HOME:-$HOME/.gior}
-if [ ! -e "$home/plugins" ] && [ ! -L "$home/plugins" ]; then
-    mkdir -p "$home"
-    cp -R "$tmp/$name/plugins" "$home/plugins"
-    printf 'Installed official plugins into %s/plugins\n' "$home"
-fi
 
 bin=${BIN_DIR:-${PREFIX:-$HOME/.local}/bin}
 case ":$PATH:" in

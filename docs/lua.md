@@ -23,4 +23,4 @@ Registrations are init-only. `fn`, `instruction` and `skill` use last registrati
 - `require('client')`: `read`, `write`, `append`, `edit`, `remove`, `ls`, `glob`, `grep`, `sh`, `encode_json`, `decode_json`, `send_image`. `send_image(path)` steers the active turn and is registered as `view`. `excluded(name)` controls built-in registration only.
 - `require('tui').tag(label,path)` adds an @ picker entry. `require('rpc').emit(method,params)` sends a notification. `require('acp').emit(params)` sends a session update.
 
-Built-in packages load first, then global and local packages in lexical order within each group. Use `/reload` or RPC `reload` after changing source. Modules and VM globals in packages are rebuilt. The five packages under `plugins/` are ordinary installable examples.
+Built-in packages load first, then global and local packages in lexical order within each group. Use `/reload` or RPC `reload` after changing source. Modules and VM globals in packages are rebuilt.

@@ -2,19 +2,16 @@
 
 Gior is a terminal coding agent with a persistent Lua 5.4 REPL. A single executable provides an interactive TUI, JSON-RPC and Agent Client Protocol (ACP) over stdio. Providers can use Chat Completions, Responses or Messages.
 
-## Install 0.1.0
-
-**Breaking release.** This is a fresh database and plugin API, with no migrations. Stop all Gior processes first. Back up your old Gior home, including provider settings, plugins and any SQLite side files. Do not reuse old plugins without porting them. The installer will not overwrite an existing plugins directory.
+## Install
 
 ```sh
 # macOS or Linux, amd64 or arm64
-curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/v0.1.0/scripts/get.sh -o /tmp/gior-install.sh
-GIOR_VERSION=0.1.0 sh /tmp/gior-install.sh
-export PATH="$HOME/.local/bin:$PATH"
-gior --version
+curl -fsSL https://raw.githubusercontent.com/ethanhamilthon/gior/main/scripts/get.sh | sh
 ```
 
-The installer checks the archive SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). To try a separate profile, set `GIOR_HOME` before running the installer and keep it set when running Gior.
+The installer downloads the latest release, checks its SHA-256 and installs to `~/.local/bin` (`BIN_DIR` overrides it). If that directory is not in your `PATH`, the installer prints the line to add. Pin a version with `GIOR_VERSION=0.1.0` before `sh`. To try a separate profile, set `GIOR_HOME` and keep it set when running Gior.
+
+**0.1 is a breaking release:** fresh database and plugin API, no migrations. Stop all Gior processes and back up your old Gior home (provider settings, plugins, SQLite side files) before upgrading. Old plugins must be ported.
 
 ## First run
 
@@ -39,4 +36,4 @@ Start `gior` in your project. Use `/connect` to enter the provider name, protoco
 
 ## Development
 
-Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint test package`, `python3 scripts/tty_test.py` and `python3 scripts/protocol_test.py`. `make install` installs the binary only. `make plugins-override` replaces the whole plugins directory; do not run it over your own plugins.
+Use the Go version in `go.mod`, a C compiler, pkg-config, and Lua **5.4** headers and static library (`brew install lua@5.4 pkgconf` or `apt install liblua5.4-dev pkg-config`). Run `make lint test package`, `python3 scripts/tty_test.py` and `python3 scripts/protocol_test.py`. `make install` installs the binary only.

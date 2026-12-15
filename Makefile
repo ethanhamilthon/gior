@@ -1,12 +1,11 @@
 PREFIX ?= $(HOME)/.local
 BIN_DIR ?= $(PREFIX)/bin
-GIOR_HOME ?= $(HOME)/.gior
 VERSION := $(shell cat VERSION)
 ifeq ($(shell uname),Darwin)
 export MACOSX_DEPLOYMENT_TARGET ?= $(shell sw_vers -productVersion | cut -d. -f1,2)
 export PKG_CONFIG_PATH := $(shell brew --prefix lua@5.4)/lib/pkgconfig:$(PKG_CONFIG_PATH)
 endif
-.PHONY: build test lint install plugins-override plugins-update loc clean
+.PHONY: build test lint install loc clean
 build:
 	@set -e; lib=$$(pkg-config --variable=libdir lua5.4); \
 	for archive in "$$lib/liblua5.4.a" "$$lib/liblua.a"; do \
@@ -21,8 +20,6 @@ lint:
 	go vet ./...
 install: build
 	@BIN_DIR="$(BIN_DIR)" sh scripts/install.sh
-plugins-override plugins-update:
-	@GIOR_HOME="$(GIOR_HOME)" sh scripts/$@.sh
 .PHONY: package bench live
 package: build
 	sh scripts/package.sh bin/gior $(VERSION) $$(go env GOOS) $$(go env GOARCH)
@@ -33,7 +30,7 @@ live:
 	go test -tags live -v -count=1 -run '^TestLive$$' ./giorlib
 loc:
 	@printf '%-12s %7s %8s %7s %7s %7s\n' Directory 'Go Prod' 'Go Tests' Lua C/H Total; \
-	for dir in giorlib giorclient plugins; do \
+	for dir in giorlib giorclient; do \
 		lines() { find "$$dir" -type f \( "$$@" \) -exec cat {} + | awk 'END {print NR}'; }; \
 		echo "$$dir" $$(lines -name '*.go' ! -name '*_test.go') $$(lines -name '*_test.go') \
 			$$(lines -name '*.lua') $$(lines -name '*.c' -o -name '*.h'); \
