@@ -21,10 +21,10 @@ var initLua string
 
 // The request loop serializes configuration commands.
 type catalog struct {
-	models  []model
-	efforts []string
-	apply   g.Command
-	patch   object
+	models, limits []model
+	efforts        []string
+	apply          g.Command
+	patch          object
 }
 
 func (m model) key() string { return url.PathEscape(m.Provider) + "/" + m.ID }
@@ -36,20 +36,19 @@ func (c *catalog) bind(mod g.Module) {
 		if len(a) == 0 {
 			return c.patch, nil
 		}
-		data, err := json.Marshal(a[0])
-		if err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(data, &c.efforts); err != nil {
-			return nil, err
-		}
-		if len(a) > 1 {
-			data, err = json.Marshal(a[1])
-			if err == nil {
-				err = json.Unmarshal(data, &c.models)
+		for idx, dst := range []any{&c.efforts, &c.models, &c.limits} {
+			if idx >= len(a) || a[idx] == nil {
+				continue
+			}
+			data, err := json.Marshal(a[idx])
+			if err != nil {
+				return nil, err
+			}
+			if err = json.Unmarshal(data, dst); err != nil {
+				return nil, err
 			}
 		}
-		return nil, err
+		return nil, nil
 	}
 }
 func (c *catalog) load(ctx context.Context, cl *client.Client) error {
@@ -119,4 +118,14 @@ func (c *catalog) set(i g.Info, id, value string) error {
 	}
 	defer func() { c.patch = nil }()
 	return c.apply.Run(i.ID).Wait()
+}
+func (c *catalog) usage(i g.Info) object {
+	size := 1_000_000
+	for _, m := range c.limits {
+		if m.Provider == i.Provider && m.ID == i.Model && m.Context > 0 {
+			size = m.Context
+			break
+		}
+	}
+	return object{"sessionUpdate": "usage_update", "used": i.Usage.Context, "size": size}
 }

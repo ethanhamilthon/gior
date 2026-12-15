@@ -126,6 +126,10 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					snapshot, err = c.Get(ctx, sid)
 				}
 				e = reply(object{"configOptions": cat.options(snapshot.Info)}, err)
+				if err == nil && e == nil {
+					sessions[sid] = snapshot.Info
+					e = stream.emit(cat.usage(snapshot.Info))
+				}
 			}
 		case "initialize":
 			e = reply(object{"protocolVersion": 1, "agentCapabilities": object{"loadSession": true, "sessionCapabilities": object{"list": object{}, "resume": object{}}, "promptCapabilities": object{"image": true, "embeddedContext": true}}, "agentInfo": object{"name": "gior", "version": "0.2.0"}}, nil)
@@ -183,6 +187,9 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 			}
 			if e == nil {
 				e = stream.emit(object{"sessionUpdate": "available_commands_update", "availableCommands": available})
+				if e == nil {
+					e = stream.emit(cat.usage(sessions[sid]))
+				}
 			}
 		case "session/cancel":
 			state.Lock()
@@ -243,6 +250,14 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					switch ev.Kind {
 					case "error":
 						failure = errors.New(ev.Text)
+					case "step.finished":
+						if ev.Usage != nil {
+							i.Usage = *ev.Usage
+							if err := stream.emit(cat.usage(i)); err != nil {
+								failure = err
+								t.Stop()
+							}
+						}
 					case "turn.finished":
 						if ev.Text == "stopped" {
 							reason = "cancelled"
