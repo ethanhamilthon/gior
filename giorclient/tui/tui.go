@@ -2,14 +2,12 @@ package tui
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/atotto/clipboard"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +22,7 @@ type ui struct {
 	streaming                        bool
 	reportedError                    bool
 	images                           imageStore
+	kitty                            bool // Terminal draws images through the kitty graphics protocol.
 	reasoning                        []rune
 	writingAfter                     int // Last helper operation seen when assistant text arrived.
 	tracker                          *tracker
@@ -120,7 +119,7 @@ func (m *ui) trustPicker() {
 	}
 }
 func newUI(ctx context.Context, o client.Options) (*ui, error) {
-	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24}
+	m := &ui{ctx: ctx, home: o.Home, width: 80, height: 24, kitty: kittySupported(os.Getenv)}
 	m.size()
 	o.Mode = "tui"
 	m.tracker = new(tracker)
@@ -155,7 +154,12 @@ func (m *ui) start(o client.Options) error {
 		for _, r := range s.Records {
 			switch r.Role {
 			case "user":
-				log.WriteString("\n" + m.userBlock(r.Text))
+				if r.Text != "" || len(r.Images) == 0 {
+					log.WriteString("\n" + m.userBlock(r.Text))
+				}
+				for _, img := range r.Images {
+					log.WriteString("\n" + m.imageBlock(img.Data))
+				}
 			case "assistant":
 				if s := renderMarkdown(r.Text, m.width); s != "" {
 					fmt.Fprintf(&log, "\n%s\n", s)
@@ -423,17 +427,8 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		return m.initial, nil
 	default:
+		// Pasted images stay on disk as @path mentions; the model opens them with view.
 		in := g.Input{Text: text}
-		for n := 1; n <= m.images.count; n++ {
-			path := filepath.Join(m.images.dir, fmt.Sprintf("image-%d.png", n))
-			if strings.Contains(text, path) {
-				b, e := os.ReadFile(path)
-				if e != nil {
-					return nil, e
-				}
-				in.Images = append(in.Images, base64.StdEncoding.EncodeToString(b))
-			}
-		}
 		if m.busy {
 			if e := m.a.Current().Steer(in); e != nil {
 				return nil, e

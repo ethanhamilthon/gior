@@ -31,6 +31,22 @@ type tracker struct {
 	mu           sync.Mutex
 	latest       atomic.Pointer[progress]
 	path, before string
+	images       []string // send_image payloads, in the order the turn will accept them.
+}
+
+// takeImage returns the next image that send_image steered into the turn.
+func (t *tracker) takeImage() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.images) == 0 {
+		return ""
+	}
+	data := t.images[0]
+	t.images = t.images[1:]
+	return data
 }
 
 func (t *tracker) snapshot() progress {
@@ -53,6 +69,17 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 	case "reset":
 		p = progress{}
 		t.path, t.before = "", ""
+		t.images = nil
+	case "image":
+		data, ok := "", len(args) == 2
+		if ok {
+			data, ok = args[1].(string)
+		}
+		if !ok {
+			return nil, fmt.Errorf("expected image data")
+		}
+		t.images = append(t.images, data)
+		return nil, nil
 	case "start":
 		if len(args) != 4 {
 			return nil, fmt.Errorf("expected name, argument and cwd")

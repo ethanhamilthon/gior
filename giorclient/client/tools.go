@@ -24,6 +24,7 @@ type object = map[string]any
 type tools struct {
 	cwd  string
 	turn *g.Turn
+	sent string // Base64 image that send_image delivered to the turn.
 }
 
 func common(o Options) g.Module {
@@ -32,7 +33,7 @@ func common(o Options) g.Module {
 	}}
 	for _, op := range strings.Fields("read write edit append remove ls glob grep sh send_image encode_json decode_json") {
 		m[op] = func(c g.CallContext, a []any) (any, error) {
-			t := tools{o.CWD, c.Turn}
+			t := tools{cwd: o.CWD, turn: c.Turn}
 			if o.Track != nil {
 				arg := ""
 				if len(a) > 0 {
@@ -44,6 +45,9 @@ func common(o Options) g.Module {
 			}
 			v, e := t.host(c.Context, append([]any{op}, a...))
 			if o.Track != nil {
+				if e == nil && t.sent != "" {
+					o.Track(c.Context, []any{"image", t.sent})
+				}
 				o.Track(c.Context, []any{"finish", e == nil})
 			}
 			return v, e
@@ -164,7 +168,12 @@ func (t *tools) host(ctx context.Context, a []any) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return nil, t.turn.Steer(g.Input{Images: []string{base64.StdEncoding.EncodeToString(b)}})
+		data := base64.StdEncoding.EncodeToString(b)
+		if e = t.turn.Steer(g.Input{Images: []string{data}}); e != nil {
+			return nil, e
+		}
+		t.sent = data
+		return nil, nil
 	case "sh", "grep":
 		var opts object
 		if len(a) > 2 {
