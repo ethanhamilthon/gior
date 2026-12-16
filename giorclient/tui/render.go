@@ -252,9 +252,9 @@ func (m *ui) turnSummary(t tokens, prefix string, background bool) []string {
 func formatElapsed(d time.Duration) string {
 	s := int64(d / time.Second)
 	if s < 60 {
-		return strconv.FormatInt(s, 10) + " sec"
+		return strconv.FormatInt(s, 10) + "s"
 	}
-	return fmt.Sprintf("%d min %d sec", s/60, s%60)
+	return fmt.Sprintf("%dm%ds", s/60, s%60)
 }
 func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
@@ -403,7 +403,7 @@ func luaError(text string) (string, bool) {
 	return msg, true
 }
 
-// Right column widths of step rows: "16 sec" and "16.5 KB".
+// Right column widths of step rows: "59m59s" and "16.5 KB".
 const timeWidth, sizeWidth = 6, 7
 
 // stepMetrics right-aligns time and size into fixed columns so rows line up.
