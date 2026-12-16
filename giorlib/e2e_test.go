@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/ethanhamilthon/gior/giorlib/internal/lua"
 	"github.com/ethanhamilthon/gior/internal/jsonvalue"
 	"image"
 	"image/color"
@@ -146,7 +147,32 @@ func finish(t *testing.T, ctx context.Context, r *Runtime, turn *Turn, want stri
 	return s
 }
 
+// Pattern matching runs in C without VM instructions, so cancellation must reach it directly.
+func checkPatterns(t *testing.T) {
+	t.Helper()
+	vm := lua.New()
+	defer vm.Close()
+	got, err := vm.Run(t.Context(), `local s='key: a1, b22; x=[c333]'
+local w={} for k in s:gmatch('%a%d+') do w[#w+1]=k end
+local r,n=string.gsub(s,'(%a)(%d+)','%2%1')
+local function all(...) return table.concat(table.pack(...),':') end
+return table.concat({all(s:find('b22',1,true)), all(s:find('(%a)(%d)')), string.match(s,'%[(.-)%]'), table.concat(w,'|'), r, n, all(('abc'):gsub('',{})), s:match('()x')},',')`)
+	check(t, err)
+	require(t, got == "10:12,6:7:a:1,c333,a1|b22|c333,key: 1a, 22b; x=[333c],3,abc:4,15", fmt.Sprintf("pattern semantics changed: %v", got))
+	_, err = vm.Run(t.Context(), `return ('x'):rep(300):find(('x?'):rep(300)..('x'):rep(300))`)
+	require(t, err != nil && strings.Contains(err.Error(), "pattern too complex"), "recursion limit lost")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = vm.Run(ctx, `local s=('a'):rep(3000)
+return coroutine.wrap(function() return s:match(('.?'):rep(50)..'keyword%-generator.-/') end)()`)
+	require(t, err != nil && strings.Contains(err.Error(), "interrupted") && time.Since(start) < 5*time.Second, fmt.Sprintf("backtracking pattern was not interrupted: %v after %v", err, time.Since(start)))
+	got, err = vm.Run(t.Context(), `return ('ok'):match('o(.)')`)
+	require(t, err == nil && got == "k", "VM unusable after interrupted match")
+}
+
 func TestLiveE2E(t *testing.T) {
+	checkPatterns(t)
 	f := setup(t)
 	ctx := f.ctx
 	r := f.open(t)
