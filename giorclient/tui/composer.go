@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var commands = []choice{{"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/reload", "reload packages"}, {"/stop", "stop the turn and background tasks"}, {"/quit", "exit"}}
+var commands = []choice{{"/new", "start a new session"}, {"/resume", "resume a saved session"}, {"/reload", "reload packages"}, {"/stop", "stop the turn and background tasks"}, {"/drop", "drop tool outputs or images from the context"}, {"/quit", "exit"}}
 
 func (m *ui) isCommand(text string) bool {
 	name, _, _ := strings.Cut(text, " ")
