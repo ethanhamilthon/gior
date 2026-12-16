@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed plugins.lua
@@ -66,6 +68,8 @@ type registry struct {
 
 	mu     sync.Mutex
 	closed bool
+	// outputSize caps each Lua tool result in bytes; 0 means DefaultOutputSize.
+	outputSize atomic.Int64
 }
 
 func (r *Runtime) report(e error) {
@@ -315,6 +319,7 @@ func (g *registry) dispose() {
 
 type repl struct {
 	system string
+	limit  int
 	count  int
 	out    strings.Builder
 	call   CallContext
@@ -339,6 +344,7 @@ func (s *repl) prepare(t *Turn) error {
 		}
 	}
 	s.system = strings.Join(parts, "\n\n")
+	s.limit = g.outputLimit()
 	var names []any
 	for n := range g.functions {
 		names = append(names, n)
@@ -360,5 +366,31 @@ func (s *repl) execute(t *Turn, c Call) Record {
 	if e != nil {
 		fmt.Fprintln(&s.out, "Lua error:", e)
 	}
-	return Record{Role: "tool", Text: s.out.String(), CallID: c.ID}
+	return Record{Role: "tool", Text: clip(s.out.String(), s.limit), CallID: c.ID}
+}
+func (g *registry) outputLimit() int {
+	if n := g.outputSize.Load(); n > 0 {
+		return int(n)
+	}
+	return DefaultOutputSize
+}
+
+// clip keeps the head and tail of text within limit bytes and replaces the middle with a notice.
+func clip(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	notice := func(n int) string {
+		return fmt.Sprintf("\n[truncated %d bytes from the middle; reread what you need from variables and keep each output under %s]\n", n, formatSize(limit))
+	}
+	keep := max(limit-len(notice(len(text))), 0)
+	head := keep / 2
+	tail := len(text) - (keep - head)
+	for head > 0 && !utf8.RuneStart(text[head]) {
+		head--
+	}
+	for tail < len(text) && !utf8.RuneStart(text[tail]) {
+		tail++
+	}
+	return text[:head] + notice(tail-head) + text[tail:]
 }

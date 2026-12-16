@@ -159,6 +159,21 @@ func api(c CallContext, name string, a []any) (object, error) {
 	case "llm":
 		text, u, err := r.complete(ctx, str(m["prompt"]), completionOptions{Images: stringsOf(items(m["images"])), Model: first(str(m["model"]), i.Model), Provider: first(str(m["provider"]), i.Provider), Effort: first(str(m["effort"]), i.Effort), System: str(m["system"])})
 		return pack([]any{text, usageTable(u)}), err
+	case "settings":
+		g := r.registry
+		for key, x := range m {
+			switch key {
+			case "output_size":
+				n, ok := x.(int64)
+				if !ok || n <= 0 {
+					return nil, errors.New("output_size must be a positive integer")
+				}
+				g.outputSize.Store(n)
+			default:
+				return nil, fmt.Errorf("unknown setting %q", key)
+			}
+		}
+		v = object{"output_size": g.outputLimit()}
 	case "log":
 		r.report(fmt.Errorf("%s: %s", c.Package, k))
 	default:

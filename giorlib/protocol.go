@@ -31,15 +31,33 @@ func imageBlock(proto string, img Image) object {
 	return object{"type": "image_url", "image_url": object{"url": url}}
 }
 
-const luaDescription = `Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.
+const DefaultOutputSize = 8 << 10
+
+func formatSize(n int) string {
+	if n >= 1<<10 && n%(1<<10) == 0 {
+		return fmt.Sprintf("%d KB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// luaDescription advertises the per-call output cap so the model can plan around it.
+func luaDescription(limit int) string {
+	return fmt.Sprintf(`Persistent Lua 5.4 Agent REPL per session. Globals persist. Use print(...) for output. Safe standard libraries and registered functions only; no io, os, debug, package, require, load, loadfile or dofile.
+Output per call is capped at %s; longer output loses its middle. Keep results in variables and print only what you need.
+`, formatSize(limit)) + luaRules
+}
+
+const luaRules = `
 
 Context is limited. Drop older content only when you're sure you won't need to read it again. If unsure, keep it.
 Use drop(id, ...) to drop tool outputs, drop_images() to drop all images or drop_images({keep=N}) to keep the latest N. Use recover(id, ...) to restore dropped content. Dropping never deletes data.
 Before dropping content, leave a Lua comment (--) explaining why it is no longer needed and recording any concrete facts you may still need, not just what you inspected.`
 
-func payload(p string, i Info, system string, history []Record, tools bool) object {
+// payload builds a request body; an empty tool description omits the Lua tool.
+func payload(p string, i Info, system string, history []Record, tool string) object {
+	tools := tool != ""
 	schema := object{"type": "object", "properties": object{"code": object{"type": "string"}}, "required": []string{"code"}, "additionalProperties": false}
-	fn := object{"name": "lua", "description": luaDescription, "parameters": schema}
+	fn := object{"name": "lua", "description": tool, "parameters": schema}
 	body := object{"model": i.Model, "stream": true}
 	var msgs []any
 	effort := i.Effort

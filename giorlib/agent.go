@@ -505,7 +505,7 @@ func (a *Turn) step(ctx context.Context) (bool, error) {
 	}
 
 	a.emit("step.started", "")
-	r, u, err := generate(ctx, p, i, a.state.system, a.history, a.emit)
+	r, u, err := generate(ctx, p, i, a.state.system, luaDescription(a.state.limit), a.history, a.emit)
 	if err != nil {
 		return false, err
 	}

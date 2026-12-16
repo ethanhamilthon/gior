@@ -37,6 +37,7 @@ Registrations are init-only. `fn`, `instruction` and `skill` use last registrati
 - `g.data.get(key)`, `g.data.list()` (keys only), `g.data.update(key,value)` store shared JSON. Nil deletes. Prefix keys to avoid collisions. This is not private storage.
 - `g.session.get([id])`, `g.session.list({all=true})`, `g.session.update({id=...,title=...,provider=...,model=...,effort=...})`. By default use the calling session and its CWD. No message history API. Provider, model and effort changes take effect next turn.
 - `g.provider.create({name=...,protocol=...,url=...,key=...})`, `update(table)`, `delete(name)`, `list()`. `local models, errors = g.models()` queries providers in parallel without caching. Pass a provider name to restrict it.
+- `g.settings({output_size=4096})` sets runtime options and returns the current ones; `g.settings()` only reads. `output_size` caps each Lua tool result in bytes (default 8192); longer output keeps its head and tail with a truncation notice in the middle, and the cap is stated in the tool description. Applies from the next turn; reload resets to defaults, so set it in package init.
 - `local text, usage = g.llm({prompt='...',system='...',images={},provider='...',model='...',effort='none'})`. No tools, conversation history or `messages`. Omit model settings to inherit from the session. Catch errors with `pcall`.
 
 ## Commands and the client module

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func liveSettings(t *testing.T) (provider, Info) {
@@ -346,6 +347,13 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	}
 	loadPlugins()
 	require(t, r.Load(ctx, "broken", map[string]string{"init": `error('reject')`}) != nil, "broken package accepted")
+	check(t, r.Load(ctx, "limits", map[string]string{"init": `local g=require('gior')
+assert(g.settings().output_size==8192 and g.settings{output_size=4096}.output_size==4096)
+assert(not pcall(g.settings,{output_size=0}) and not pcall(g.settings,{unknown=1}))`}))
+	require(t, r.registry.outputLimit() == 4096 && strings.Contains(luaDescription(4096), "capped at 4 KB"), "output_size setting ignored")
+	big := strings.Repeat("я", 5000)
+	clipped := clip(big, 4096)
+	require(t, len(clipped) <= 4096 && utf8.ValidString(clipped) && strings.HasPrefix(clipped, "я") && strings.HasSuffix(clipped, "я") && strings.Contains(clipped, "[truncated ") && clip("short", 4096) == "short", "tool output not clipped in the middle")
 	opts := TurnOptions{SessionID: id, Input: Input{Text: `Run this exact Lua code once, then return just the printed code: saved=verify(badge()); print(saved)`}}
 	turn, err := r.Turn(ctx, opts)
 	check(t, err)
@@ -368,6 +376,7 @@ func exercisePlugins(t *testing.T, f fixture, r *Runtime, id string) {
 	// Reload drains old hook queues. Reading after the barrier avoids sleeps.
 	files["lib.version"] = `return 'new'`
 	check(t, r.Unload())
+	require(t, r.registry.outputLimit() == DefaultOutputSize, "settings survived reload")
 	loadPlugins()
 	events, err := peer.data(ctx, "events")
 	check(t, err)
@@ -389,7 +398,7 @@ drop(%q); print(version()..saved)`, original.ID)
 	index := len(marked.Records) - 3
 	dropped := s.Records[index]
 	require(t, dropped.ID == original.ID && dropped.Dropped && dropped.Text == original.Text, "drop lost tool data")
-	require(t, strings.Contains(encoded(payload(chat.Protocol, s.Info, "", s.Records, true)), "[dropped, use recover("), "missing drop marker")
+	require(t, strings.Contains(encoded(payload(chat.Protocol, s.Info, "", s.Records, luaDescription(DefaultOutputSize))), "[dropped, use recover("), "missing drop marker")
 	check(t, r.saveProvider(ctx, messages))
 	check(t, r.update(ctx, id, settings{Provider: messages.Name, Model: f.opts.Model, Effort: f.opts.Effort}, ""))
 	opts.Input.Text = fmt.Sprintf(`Run exactly this Lua code once and reply only with its output: recover(%q); print(saved)`, original.ID)

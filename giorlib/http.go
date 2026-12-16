@@ -95,8 +95,8 @@ func discover(ctx context.Context, p provider) ([]string, error) {
 
 	return ids, nil
 }
-func generate(ctx context.Context, p provider, i Info, system string, h []Record, emit func(string, string)) (Record, Usage, error) {
-	return sendStream(ctx, p, payload(p.Protocol, i, system, h, true), emit)
+func generate(ctx context.Context, p provider, i Info, system, tool string, h []Record, emit func(string, string)) (Record, Usage, error) {
+	return sendStream(ctx, p, payload(p.Protocol, i, system, h, tool), emit)
 }
 func streamAttempt(ctx context.Context, p provider, body object, emit func(string, string)) (Record, Usage, error) {
 	path := map[string]string{"chat": "/chat/completions", "messages": "/messages", "responses": "/responses"}[p.Protocol]

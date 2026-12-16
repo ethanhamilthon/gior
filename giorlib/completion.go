@@ -31,7 +31,7 @@ func (r *Runtime) complete(ctx context.Context, prompt string, opts completionOp
 	if err != nil {
 		return "", Usage{}, err
 	}
-	body := payload(p.Protocol, Info{Model: opts.Model, Effort: opts.Effort}, opts.System, []Record{in}, false)
+	body := payload(p.Protocol, Info{Model: opts.Model, Effort: opts.Effort}, opts.System, []Record{in}, "")
 	rec, u, err := sendStream(ctx, p, body, func(string, string) {})
 	if ctx.Err() != nil {
 		return "", Usage{}, ctx.Err()

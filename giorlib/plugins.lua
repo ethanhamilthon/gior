@@ -28,7 +28,7 @@ end
 for group,names in pairs({session={'get','list','update'},provider={'create','update','delete','list'},data={'get','list','update'}}) do
   for _,name in ipairs(names) do g[group][name]=bind('api',group..'.'..name) end
 end
-g.llm=bind('api','llm'); g.models=bind('api','models');g.log=bind('api','log')
+g.llm=bind('api','llm'); g.models=bind('api','models');g.log=bind('api','log');g.settings=bind('api','settings')
   function g.command(fn,o)
     for _,k in ipairs{'ns','name','desc'} do
       assert(type(o[k])=='string' and #o[k]>0,'missing command '..k)
