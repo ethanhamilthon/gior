@@ -37,7 +37,7 @@ func resolveTokens(values map[string]any) tokens {
 		accent:    get("accent", color(presets[0].value, false)),
 		secondary: get("secondary", color("#C0C0C0", false)),
 		muted:     get("muted", color("#7D7D7D", false)),
-		subtle:    get("subtle", color("#505050", false)),
+		subtle:    get("subtle", color("#404040", false)),
 		surface:   get("surface", color("#202020", true)),
 		positive:  get("positive", "\x1b[32m"),
 		negative:  get("negative", "\x1b[31m"),
