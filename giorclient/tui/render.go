@@ -254,6 +254,9 @@ func formatElapsed(d time.Duration) string {
 	if s < 60 {
 		return strconv.FormatInt(s, 10) + "s"
 	}
+	if s%60 == 0 {
+		return fmt.Sprintf("%dm", s/60)
+	}
 	return fmt.Sprintf("%dm%ds", s/60, s%60)
 }
 func (t tokens) timer(symbol string, elapsed time.Duration) string {
