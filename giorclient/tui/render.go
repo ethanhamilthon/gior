@@ -220,17 +220,19 @@ func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
 }
 func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
+	dim := func(s string) string { return t.subtle + s + t.muted }
 	model := flat(info.Model)
 	if model != "" {
 		effort := flat(info.Effort)
 		if effort == "" {
 			effort = "default"
 		}
-		model += "/" + effort
+		model += dim("/" + effort)
 	}
 	u := info.Usage
-	cache := cachePercent(u.Cached, u.CacheBase) + "/" + cachePercent(u.LastCached, u.LastCacheBase)
-	stats := "↑" + usageValue(u.Input) + " ↓" + usageValue(u.Output) + " C" + cache + " CTX" + usageValue(u.Context)
+	cache := cachePercent(u.Cached, u.CacheBase) + dim("/"+cachePercent(u.LastCached, u.LastCacheBase))
+	stats := dim("↑") + usageValue(u.Input) + dim(" ↓") + usageValue(u.Output) +
+		dim(" C") + cache + dim(" CTX") + usageValue(u.Context)
 
 	base := stats
 	if meta.Context > 0 {
@@ -240,14 +242,14 @@ func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
 		} else if meta.Context%1000 == 0 {
 			limit = strconv.Itoa(meta.Context/1000) + "K"
 		}
-		stats += "/" + limit
+		stats += dim("/" + limit)
 	}
 	if meta.Priced && u.HasCost {
-		prefix := " $"
+		prefix := " "
 		if u.PartialCost {
-			prefix = " ≥$"
+			prefix = " ≥"
 		}
-		stats += fmt.Sprintf("%s%.3f", prefix, u.CostUSD)
+		stats += prefix + dim("$") + fmt.Sprintf("%.3f", u.CostUSD)
 	}
 	if ansi.StringWidth(stats) > w {
 		stats = base
