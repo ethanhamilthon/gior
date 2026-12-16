@@ -5,6 +5,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ethanhamilthon/gior/giorclient/client"
 	g "github.com/ethanhamilthon/gior/giorlib"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,12 @@ func (m *ui) event(e g.Event) string {
 		return m.flush()
 	case "tool.finished":
 		m.step.output += len(e.Text)
-		m.step.failed = m.step.failed || luaFailed(e.Text)
+		if msg, ok := luaError(e.Text); ok {
+			m.step.failed = true
+			if m.step.err == "" {
+				m.step.err = msg
+			}
+		}
 	case "stream.reset":
 		m.beginPhase(request)
 		m.markdown = markdownBuffer{}
@@ -347,13 +353,37 @@ type stepState struct {
 	started, thinkFirst, thinkLast time.Time
 	output                         int // Tool output bytes.
 	failed                         bool
+	err                            string // First 50 characters of the first Lua error.
 }
 
-// luaFailed reports whether a tool result ends with the Lua error line.
-func luaFailed(text string) bool {
+var chunkPrefix = regexp.MustCompile(`^\[string "[^"]*"\]:\d+: `)
+
+// luaError returns the shortened Lua error line that ends a failed tool result.
+func luaError(text string) (string, bool) {
 	i := strings.LastIndex(text, "Lua error: ")
-	return i == 0 || i > 0 && text[i-1] == '\n'
+	if i < 0 || i > 0 && text[i-1] != '\n' {
+		return "", false
+	}
+	msg := chunkPrefix.ReplaceAllString(flat(text[i+len("Lua error: "):]), "")
+	if r := []rune(msg); len(r) > 50 {
+		msg = string(r[:50]) + "…"
+	}
+	return msg, true
 }
+
+// Right column widths of step rows: "16 sec" and "16.5 KB".
+const timeWidth, sizeWidth = 6, 7
+
+// stepMetrics right-aligns time and size into fixed columns so rows line up.
+func stepMetrics(elapsed time.Duration, size int) string {
+	s := ""
+	if size > 0 {
+		s = formatKB(size)
+	}
+	return padLeft(formatElapsed(elapsed), timeWidth) + "  " + padLeft(s, sizeWidth)
+}
+
+func padLeft(s string, n int) string { return spaces(n-ansi.StringWidth(s)) + s }
 
 func formatKB(n int) string {
 	if n < 1024 {
@@ -378,27 +408,31 @@ func (m *ui) finishStep(interrupted bool) string {
 // stepRow renders "<status> · Ns reasoning · files · tools · notes" with time and size on the right.
 func (m *ui) stepRow(t tokens, live bool) string {
 	s := m.step
+	if s.started.IsZero() {
+		s.started = m.started // Between steps the live row shows the turn time.
+	}
 	elapsed := time.Since(s.started)
 	var status, right string
 	if live {
 		frames := [...]string{"◐", "◓", "◑", "◒"}
 		label := [...]string{"waiting", "reasoning", "writing", "running"}[m.phase]
 		status = t.accent + "[" + frames[elapsed/(2*frameInterval)%4] + " " + label + "]" + reset
-		right = formatElapsed(elapsed)
-		if m.phase != request && m.written > 0 {
-			right += " · " + formatKB(m.written)
+		size := 0
+		if m.phase != request {
+			size = m.written
 		}
+		right = stepMetrics(elapsed, size)
 	} else {
 		status = t.accent + "✓" + reset
 		if s.failed {
 			status = t.negative + "✗" + reset
 		}
-		right = formatElapsed(elapsed)
-		if s.output > 0 {
-			right += " · " + formatKB(s.output)
-		}
+		right = stepMetrics(elapsed, s.output)
 	}
 	var parts []string
+	if s.err != "" {
+		parts = append(parts, t.negative+s.err+reset)
+	}
 	if !s.thinkFirst.IsZero() {
 		end := s.thinkLast
 		if live && m.phase == reasoning {
@@ -411,6 +445,9 @@ func (m *ui) stepRow(t tokens, live bool) string {
 	left := status
 	if len(parts) > 0 {
 		left += " " + strings.Join(parts, t.subtle+" · "+reset)
+	}
+	if live && m.steering != nil {
+		left += t.subtle + " · " + reset + t.accent + "steering..." + reset
 	}
 	return alignRight(left, t.muted+right+reset, max(0, m.width-1))
 }
@@ -471,14 +508,8 @@ func (m *ui) layout() ([]string, int) {
 	h := max(1, m.height-2)
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
-		if !m.step.started.IsZero() && h >= 4 {
-			lines = append(lines, m.stepRow(t, true))
-		}
-		status := m.turnRow(t, t.activity(time.Since(m.started)))
-		if m.steering != nil {
-			status += t.subtle + " · " + reset + t.accent + "steering..." + reset
-		}
-		lines = append(lines, ansi.Truncate(status, w, "…")+reset, "")
+		// The live step row replaces the turn summary until the turn finishes.
+		lines = append(lines, m.stepRow(t, true), "")
 		h -= len(lines)
 	}
 	var heading string
