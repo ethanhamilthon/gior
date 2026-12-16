@@ -77,12 +77,20 @@ func (p progress) status(t tokens, prefix string, width int) string {
 	return prefix
 }
 
+// Each file contributes one diff against its original contents for this turn.
+type fileDiff struct {
+	original       string
+	removed, added int
+}
+
 // Tool calls and turn resets share mu. Frame ticks read immutable snapshots.
 type tracker struct {
-	mu           sync.Mutex
-	latest       atomic.Pointer[progress]
-	path, before string
-	images       []string // send_image payloads, in the order the turn will accept them.
+	mu      sync.Mutex
+	latest  atomic.Pointer[progress]
+	path    string
+	pending fileDiff
+	files   map[string]fileDiff
+	images  []string // send_image payloads, in the order the turn will accept them.
 }
 
 // takeImage returns the next image that send_image steered into the turn.
@@ -141,7 +149,8 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		p = p.note(name)
 	case "reset":
 		p = progress{}
-		t.path, t.before = "", ""
+		t.files = nil
+		t.path, t.pending = "", fileDiff{}
 		t.images = nil
 	case "image":
 		data, ok := "", len(args) == 2
@@ -164,7 +173,7 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 			return nil, fmt.Errorf("expected strings for name, argument and cwd")
 		}
 
-		t.path, t.before = "", ""
+		t.path, t.pending = "", fileDiff{}
 		switch name {
 		case "edit", "write", "append", "remove":
 			if !filepath.IsAbs(arg) {
@@ -176,19 +185,33 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 					return nil, nil
 				}
 			}
-			if before, ok := client.SnapshotFile(arg); ok {
-				t.path, t.before = arg, before
+			arg = filepath.Clean(arg)
+			f, tracked := t.files[arg]
+			if !tracked {
+				before, ok := client.SnapshotFile(arg)
+				if !ok {
+					return nil, nil
+				}
+				f.original = before
 			}
+			t.path, t.pending = arg, f
 		}
 	case "finish":
 		if len(args) > 1 && args[1] == true && t.path != "" {
+			f := t.pending
+			minus, plus := 0, 0
 			if after, ok := client.SnapshotFile(t.path); ok {
-				minus, plus := lineChanges(ctx, t.before, after)
-				p.removed += minus
-				p.added += plus
+				minus, plus = lineChanges(ctx, f.original, after)
 			}
+			p.removed += minus - f.removed
+			p.added += plus - f.added
+			f.removed, f.added = minus, plus
+			if t.files == nil {
+				t.files = make(map[string]fileDiff)
+			}
+			t.files[t.path] = f
 		}
-		t.path, t.before = "", ""
+		t.path, t.pending = "", fileDiff{}
 	default:
 		return nil, fmt.Errorf("unknown info event")
 	}
