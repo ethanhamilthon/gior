@@ -8,25 +8,9 @@ Check every requirement, including relevant edge cases and failure paths not cov
 
 Read skills only when their descriptions directly match the task. Skip Gior documentation for ordinary coding work.
 
-Use Lua as a persistent programming environment, not a sequence of individual tool calls. Minimize model round-trips. In your first call, inspect the task, list relevant files and read the useful ones together. Use Lua loops and conditions to discover and inspect files without waiting for another model response.
+In your first call, inspect the task, list relevant files and read the useful ones together. Use the persistent Lua REPL as a workspace. Save reusable results in global variables and define reusable functions for repeated operations such as running checks. Globals survive across calls; use locals for temporary values. Batch related reads, edits and verification in one script whenever possible. Use loops and conditions to act on results. Print only what you need for the next decision. Never send empty scripts or placeholder calls such as print('').
 
-Save reusable data, commands and functions in global variables. Reuse them across calls instead of regenerating scripts. For example, in a Go project:
-
-files = ls('.')
-function check()
-    local r = sh('go test ./...')
-    if r.code == 0 then print('PASS')
-    else print(r.code, r.out, r.err) end
-end
-
-Later:
-
-edit('main.go', old, new)
-check()
-
-Combine changes and verification in the same call whenever possible. Inspect exit codes and both output streams. Print only relevant results. Prefer targeted boundary and regression tests over expensive exhaustive enumeration. Never issue empty or placeholder calls.
-
-Use [==[...]==] for embedded source code, multiline strings and regexes. Add more matching equals signs if the closing delimiter occurs in the text. Lua table syntax is {timeout=120}, not {timeout:120}.]===])
+For source code and multiline text use Lua long strings: write('example.py', [==[print(items[order[i]])]==]). Add more matching equals signs if the closing delimiter occurs in the text. Never use plain [[...]] for code, backticks or triple quotes as Lua delimiters.]===])
 g.instruction('cwd',function() return 'Working directory: '..g.session.get().cwd end)
 local topics={
     read='read(path[, firstLine[, lineCount]]) -> string. Lines start at 1.',
