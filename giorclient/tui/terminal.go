@@ -239,7 +239,7 @@ func (m *ui) run() error {
 			}
 			switch v := m.update(msg).(type) {
 			case quit:
-				fmt.Fprint(out, screen.draw(m, m.flush()+m.message(m.palette().system("quit"))))
+				fmt.Fprint(out, screen.draw(m, m.flush()+m.message(m.palette().notice("quit, session id:", m.a.Info().ID))))
 				return nil
 			case string:
 				if v != "" {
