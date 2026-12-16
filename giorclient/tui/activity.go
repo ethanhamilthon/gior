@@ -3,16 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"github.com/ethanhamilthon/gior/giorclient/client"
-
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ethanhamilthon/gior/giorclient/client"
 )
 
 type note struct {
@@ -85,12 +81,10 @@ type fileDiff struct {
 
 // Tool calls and turn resets share mu. Frame ticks read immutable snapshots.
 type tracker struct {
-	mu      sync.Mutex
-	latest  atomic.Pointer[progress]
-	path    string
-	pending fileDiff
-	files   map[string]fileDiff
-	images  []string // send_image payloads, in the order the turn will accept them.
+	mu     sync.Mutex
+	latest atomic.Pointer[progress]
+	files  map[string]fileDiff
+	images []string // send_image payloads, in the order the turn will accept them.
 }
 
 // takeImage returns the next image that send_image steered into the turn.
@@ -150,7 +144,6 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 	case "reset":
 		p = progress{}
 		t.files = nil
-		t.path, t.pending = "", fileDiff{}
 		t.images = nil
 	case "image":
 		data, ok := "", len(args) == 2
@@ -162,112 +155,23 @@ func (t *tracker) info(ctx context.Context, args []any) (any, error) {
 		}
 		t.images = append(t.images, data)
 		return nil, nil
-	case "start":
-		if len(args) != 4 {
-			return nil, fmt.Errorf("expected name, argument and cwd")
+	case "change":
+		change := args[1].(client.FileChange)
+		f, tracked := t.files[change.Path]
+		if !tracked {
+			f.original = change.Before
 		}
-		name, nok := args[1].(string)
-		arg, aok := args[2].(string)
-		cwd, cok := args[3].(string)
-		if !nok || !aok || !cok {
-			return nil, fmt.Errorf("expected strings for name, argument and cwd")
+		minus, plus, _ := client.LineChanges(ctx, f.original, change.After)
+		p.removed += minus - f.removed
+		p.added += plus - f.added
+		f.removed, f.added = minus, plus
+		if t.files == nil {
+			t.files = make(map[string]fileDiff)
 		}
-
-		t.path, t.pending = "", fileDiff{}
-		switch name {
-		case "edit", "write", "append", "remove":
-			if !filepath.IsAbs(arg) {
-				arg = filepath.Join(cwd, arg)
-			}
-			if name == "remove" {
-				fi, err := os.Lstat(arg)
-				if err != nil || !fi.Mode().IsRegular() {
-					return nil, nil
-				}
-			}
-			arg = filepath.Clean(arg)
-			f, tracked := t.files[arg]
-			if !tracked {
-				before, ok := client.SnapshotFile(arg)
-				if !ok {
-					return nil, nil
-				}
-				f.original = before
-			}
-			t.path, t.pending = arg, f
-		}
-	case "finish":
-		if len(args) > 1 && args[1] == true && t.path != "" {
-			f := t.pending
-			minus, plus := 0, 0
-			if after, ok := client.SnapshotFile(t.path); ok {
-				minus, plus = lineChanges(ctx, f.original, after)
-			}
-			p.removed += minus - f.removed
-			p.added += plus - f.added
-			f.removed, f.added = minus, plus
-			if t.files == nil {
-				t.files = make(map[string]fileDiff)
-			}
-			t.files[t.path] = f
-		}
-		t.path, t.pending = "", fileDiff{}
+		t.files[change.Path] = f
 	default:
 		return nil, fmt.Errorf("unknown info event")
 	}
 	t.latest.Store(&p)
 	return nil, nil
-}
-
-// Myers distance needs only the current frontier to count inserted/deleted lines.
-// Bound work for wholesale rewrites; never delay a turn for a pathological diff.
-func lineChanges(ctx context.Context, before, after string) (int, int) {
-	if before == after {
-		return 0, 0
-	}
-	if strings.Count(before, "\n")+strings.Count(after, "\n") > 250000 {
-		return 0, 0
-	}
-	lines := func(s string) []string {
-		if s == "" {
-			return nil
-		}
-		parts := strings.SplitAfter(s, "\n")
-		if parts[len(parts)-1] == "" {
-			parts = parts[:len(parts)-1]
-		}
-		return parts
-	}
-	a, b := lines(before), lines(after)
-	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
-		a, b = a[1:], b[1:]
-	}
-	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
-		a, b = a[:len(a)-1], b[:len(b)-1]
-	}
-	n, m := len(a), len(b)
-	if n == 0 || m == 0 {
-		return n, m
-	}
-	limit := min(n+m, 2048)
-	v := make([]int, 2*limit+3)
-	for d := 0; d <= limit && ctx.Err() == nil; d++ {
-		for k := -d; k <= d; k += 2 {
-			i := limit + 1 + k
-			x := v[i+1]
-			if k != -d && (k == d || v[i-1] >= x) {
-				x = v[i-1] + 1
-			}
-			y := x - k
-			for x < n && y < m && a[x] == b[y] {
-				x++
-				y++
-			}
-			v[i] = x
-			if x >= n && y >= m {
-				return (d + n - m) / 2, (d + m - n) / 2
-			}
-		}
-	}
-	return n, m
 }

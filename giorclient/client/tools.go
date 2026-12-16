@@ -39,43 +39,43 @@ func common(o Options) g.Module {
 	for _, op := range strings.Fields("read write edit append remove ls glob grep sh send_image json_encode json_decode") {
 		m[op] = func(c g.CallContext, a []any) (any, error) {
 			t := tools{cwd: o.CWD, turn: c.Turn}
-			if o.Track != nil {
-				arg := ""
-				if len(a) > 0 {
-					if op != "json_encode" && op != "json_decode" {
-						arg, _ = a[0].(string)
-					}
-				}
-				o.Track(c.Context, []any{"start", op, arg, o.CWD})
-			}
 			if n := helperNotes[op]; n != "" {
 				c.Publish("note", n)
 			}
-			var path, before string
-			trackChange := false
-			if o.Mode == "acp" && c.Turn != nil && len(a) > 0 {
+			var change FileChange
+			track := false
+			if c.Session != nil && (o.Track != nil || o.Mode == "acp" && c.Turn != nil) && len(a) > 0 {
 				switch op {
 				case "write", "append", "edit", "remove":
 					if name, ok := a[0].(string); ok {
-						path = t.path(name)
-						if fi, err := os.Lstat(path); os.IsNotExist(err) || err == nil && fi.Mode().IsRegular() {
-							before, trackChange = SnapshotFile(path)
+						change.Path = filepath.Clean(t.path(name))
+						fi, err := os.Lstat(change.Path)
+						change.Created = os.IsNotExist(err)
+						change.Deleted = op == "remove"
+						if change.Created || err == nil && fi.Mode().IsRegular() {
+							change.Before, track = SnapshotFile(change.Path)
 						}
 					}
 				}
 			}
 			v, e := t.host(c.Context, append([]any{op}, a...))
-			if trackChange && e == nil {
-				if after, ok := SnapshotFile(path); ok && before != after {
-					data, _ := json.Marshal(map[string]string{"path": path, "oldText": before, "newText": after})
-					c.Publish("file.changed", string(data))
+			if track && e == nil {
+				if after, ok := SnapshotFile(change.Path); ok && (change.Before != after || change.Created || change.Deleted) {
+					change.After = after
+					if o.Track != nil {
+						o.Track(c.Context, []any{"change", change})
+						if err := saveChange(o.Home, c.Session.ID, change); err != nil {
+							c.Publish("warning", "Cannot save session diff: "+err.Error())
+						}
+					}
+					if o.Mode == "acp" && change.Before != after {
+						data, _ := json.Marshal(map[string]string{"path": change.Path, "oldText": change.Before, "newText": after})
+						c.Publish("file.changed", string(data))
+					}
 				}
 			}
-			if o.Track != nil {
-				if e == nil && t.sent != "" {
-					o.Track(c.Context, []any{"image", t.sent})
-				}
-				o.Track(c.Context, []any{"finish", e == nil})
+			if o.Track != nil && e == nil && t.sent != "" {
+				o.Track(c.Context, []any{"image", t.sent})
 			}
 			return v, e
 		}

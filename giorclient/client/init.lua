@@ -44,6 +44,7 @@ require('skills.plugins')(topics)
 require('commands.connect')
 require('commands.model')
 require('commands.effort')
+if client.mode()=='tui' then require('commands.diff') end
 if #g.session.list({all=true})==0 then
   local first=g.models()[1]
   client.defaults(first and first.provider,first and first.id)

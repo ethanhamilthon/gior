@@ -107,6 +107,9 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	}
 	c := &Client{Options: o}
 	mod := common(o)
+	if o.Mode == "tui" {
+		mod["session_changes"] = sessionChanges(o.Home)
+	}
 	c.skillModule(mod)
 	mod["set_model_info"] = func(cc g.CallContext, args []any) (any, error) {
 		if cc.Package != "__builtin-model-info" {
