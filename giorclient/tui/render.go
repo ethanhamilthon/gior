@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (m *ui) eventFrame(e g.Event) (string, bool) {
@@ -79,8 +80,12 @@ func (m *ui) event(e g.Event) string {
 		m.beginPhase(request)
 		m.live.Reset()
 	case "reasoning.delta":
+		if e.Text != "" && m.phase != reasoning {
+			m.step.thought = "" // The live row shows only the current reasoning run.
+		}
 		m.countDelta(reasoning, e.Text)
 		if e.Text != "" {
+			m.step.thought = tail(m.step.thought+e.Text, thoughtBytes)
 			if m.step.thinkFirst.IsZero() {
 				m.step.thinkFirst = time.Now()
 			}
@@ -387,7 +392,40 @@ type stepState struct {
 	output                         int // Tool output bytes.
 	failed                         bool
 	err                            string // First 50 characters of the first Lua error.
+	thought                        string // Latest reasoning text for the live row.
+}
 
+// thoughtBytes bounds the reasoning text kept for the live row.
+const thoughtBytes = 1024
+
+// tail returns at most n trailing bytes of s, starting at a rune boundary.
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+// fitTail returns the end of s that fits width cells, marked with "…" when cut.
+func fitTail(s string, width int) string {
+	if ansi.StringWidth(s) <= width {
+		return s
+	}
+	r := []rune(s)
+	w, i := 1, len(r)
+	for i > 0 {
+		rw := ansi.StringWidth(string(r[i-1]))
+		if w+rw > width {
+			break
+		}
+		w += rw
+		i--
+	}
+	return "…" + string(r[i:])
 }
 
 // chunkPrefix matches Lua location prefixes such as `[string "gior"]:34: ` and `agent:1: `.
@@ -460,7 +498,8 @@ func (m *ui) reasoningRow(text string) string {
 	return m.row(row)
 }
 
-// stepRow renders "<status> · Ns reasoning · files · tools · notes" with time and size on the right.
+// stepRow renders "<status> · files · tools · notes · Ns reasoning" with time and size on the right.
+// While the model reasons, the live row shows its latest reasoning text instead of the reasoning time.
 func (m *ui) stepRow(t tokens, live bool) string {
 	s := m.step
 	if s.started.IsZero() {
@@ -469,7 +508,7 @@ func (m *ui) stepRow(t tokens, live bool) string {
 	elapsed := time.Since(s.started)
 	var status, right string
 	if live {
-		label := [...]string{"waiting", "reasoning", "writing", "running"}[m.phase]
+		label := [...]string{"fetch", "reason", "stream", "code"}[m.phase]
 		status = t.accent + "[" + starFrames[elapsed/frameInterval%time.Duration(len(starFrames))] + " " + label + "]" + reset
 		size := 0
 		if m.phase != request {
@@ -488,18 +527,21 @@ func (m *ui) stepRow(t tokens, live bool) string {
 		parts = append(parts, t.negative+s.err+reset)
 	}
 	parts = append(parts, m.tracker.snapshot().step.parts(t)...)
+	thinking := live && m.phase == reasoning
 	// Reasoning time is the least important detail, so it goes last and is truncated first.
-	if !s.thinkFirst.IsZero() {
-		end := s.thinkLast
-		if live && m.phase == reasoning {
-			end = time.Now()
-		}
-		secs := max(1, int((end.Sub(s.thinkFirst)+time.Second/2)/time.Second))
+	// While the model is still reasoning, the row shows its latest text instead.
+	if !s.thinkFirst.IsZero() && !thinking {
+		secs := max(1, int((s.thinkLast.Sub(s.thinkFirst)+time.Second/2)/time.Second))
 		parts = append(parts, fmt.Sprintf("%s%ds reasoning%s", t.muted, secs, reset))
 	}
 	left := status
 	if len(parts) > 0 {
 		left += " " + strings.Join(parts, t.subtle+" · "+reset)
+	}
+	if thought := flat(s.thought); thinking && thought != "" {
+		if room := m.width - 1 - ansi.StringWidth(right) - 2 - ansi.StringWidth(left) - 1; room >= 8 {
+			left += " " + t.muted + fitTail(thought, room) + reset
+		}
 	}
 	return alignRight(left, t.muted+right+reset, max(0, m.width-1))
 }
