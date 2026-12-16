@@ -387,7 +387,7 @@ type stepState struct {
 	output                         int // Tool output bytes.
 	failed                         bool
 	err                            string // First 50 characters of the first Lua error.
-	rest                           bool   // The step's reasoning row is already printed above its text.
+
 }
 
 // chunkPrefix matches Lua location prefixes such as `[string "gior"]:34: ` and `agent:1: `.
@@ -436,8 +436,8 @@ func (m *ui) finishStep(interrupted bool) string {
 		m.step.failed = true
 	}
 	s := m.step
-	if s.rest && !s.failed && s.err == "" && s.output == 0 && s.thinkFirst.IsZero() && len(m.tracker.snapshot().step.parts(m.palette())) == 0 {
-		// Nothing happened after the text, so the row printed above it is enough.
+	if !s.failed && s.err == "" && s.output == 0 && s.thinkFirst.IsZero() && len(m.tracker.snapshot().step.parts(m.palette())) == 0 {
+		// A step that only wrote text has nothing to report; its text is already printed.
 		m.step = stepState{}
 		return ""
 	}
@@ -455,7 +455,7 @@ func (m *ui) reasoningRow(text string) string {
 		return ""
 	}
 	row := m.stepRow(m.palette(), false)
-	m.step = stepState{started: time.Now(), rest: true}
+	m.step = stepState{started: time.Now()}
 	m.tracker.info(m.ctx, []any{"step"})
 	return m.row(row)
 }
