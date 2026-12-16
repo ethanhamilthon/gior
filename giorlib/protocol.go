@@ -13,14 +13,34 @@ func number(x any) int     { v, _ := x.(float64); return int(v) }
 func obj(x any) object     { v, _ := x.(object); return v }
 func items(x any) []any    { v, _ := x.([]any); return v }
 func encoded(v any) string { b, _ := json.Marshal(v); return string(b) }
-func imageBlock(proto string, img Image) object {
-	if img.Dropped {
-		kind := "text"
-		if proto == "responses" {
-			kind = "input_text"
-		}
-		return object{"type": kind, "text": fmt.Sprintf(`[image dropped, use recover(%q) if you need it]`, img.ID)}
+func textBlock(proto, text string) object {
+	kind := "text"
+	if proto == "responses" {
+		kind = "input_text"
 	}
+	return object{"type": kind, "text": text}
+}
+
+// humanSize shows the request weight so the model can see what is worth dropping.
+func humanSize(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KB", (n+512)>>10)
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+// imageBlocks labels live images with their encoded size before the image itself.
+func imageBlocks(proto string, img Image) []any {
+	if img.Dropped {
+		return []any{textBlock(proto, fmt.Sprintf(`[image dropped, use recover(%q) if you need it]`, img.ID))}
+	}
+	label := textBlock(proto, fmt.Sprintf(`[image, %s; drop_images({keep=N}) when no longer needed]`, humanSize(len(img.Data))))
+	return []any{label, imageBlock(proto, img)}
+}
+func imageBlock(proto string, img Image) object {
 	url := "data:" + img.MIME + ";base64," + img.Data
 	switch proto {
 	case "messages":
@@ -49,9 +69,11 @@ Output per call is capped at %s; longer output loses its middle. Keep results in
 
 const luaRules = `
 
-Context is limited. Drop older content only when you're sure you won't need to read it again. If unsure, keep it.
-Use drop(id, ...) to drop tool outputs, drop_images() to drop all images or drop_images({keep=N}) to keep the latest N. Use recover(id, ...) to restore dropped content. Dropping never deletes data.
-Before dropping content, leave a Lua comment (--) explaining why it is no longer needed and recording any concrete facts you may still need, not just what you inspected.`
+Context is limited and the whole history is resent with every request, so large tool outputs and images slow down and cost every later step.
+Drop content once you have captured what you need from it: superseded file reads, build and test logs after the fix, long listings and search results, finished exploration. Keep content you still need to read verbatim.
+Images are the heaviest content. After you have checked a screenshot or preview and noted the result, call drop_images({keep=N}) and keep only the images you still compare against.
+Use drop(id, ...) to drop tool outputs, drop_images() to drop all images or drop_images({keep=N}) to keep the latest N. Use recover(id, ...) to restore dropped content. Dropping never deletes data, so prefer dropping over keeping stale content.
+Before dropping, leave a Lua comment (--) recording the concrete facts you may still need, not just what you inspected.`
 
 // payload builds a request body; an empty tool description omits the Lua tool.
 func payload(p string, i Info, system string, history []Record, tool string) object {
@@ -108,7 +130,7 @@ func payload(p string, i Info, system string, history []Record, tool string) obj
 			if r.Dropped {
 				r.Text = fmt.Sprintf(`[dropped, use recover(%q) if you need it]`, r.ID)
 			} else {
-				r.Text = fmt.Sprintf(`[use drop(%q) to drop this output]`, r.ID) + "\n" + r.Text
+				r.Text = fmt.Sprintf(`[use drop(%q) to drop this output, %s]`, r.ID, humanSize(len(r.Text))) + "\n" + r.Text
 			}
 		}
 		if r.Source != p {
@@ -125,7 +147,7 @@ func payload(p string, i Info, system string, history []Record, tool string) obj
 				blocks = append(blocks, object{"type": kind, "text": r.Text})
 			}
 			for _, img := range r.Images {
-				blocks = append(blocks, imageBlock(p, img))
+				blocks = append(blocks, imageBlocks(p, img)...)
 			}
 			msgs = append(msgs, object{"role": "user", "content": blocks})
 			continue
@@ -169,7 +191,7 @@ func payload(p string, i Info, system string, history []Record, tool string) obj
 				role = "user"
 				content := []any{object{"type": "text", "text": r.Text}}
 				for _, img := range r.Images {
-					content = append(content, imageBlock(p, img))
+					content = append(content, imageBlocks(p, img)...)
 				}
 				blocks = append(blocks, object{"type": "tool_result", "tool_use_id": r.CallID, "content": content})
 			} else if r.Text != "" || !tools {
@@ -182,7 +204,7 @@ func payload(p string, i Info, system string, history []Record, tool string) obj
 		}
 		if p != "messages" && len(r.Images) > 0 {
 			for _, img := range r.Images {
-				pendingImages = append(pendingImages, imageBlock(p, img))
+				pendingImages = append(pendingImages, imageBlocks(p, img)...)
 			}
 		}
 		// Chat requires all tool messages to directly follow the assistant calls.

@@ -458,6 +458,11 @@ drop(%q); print(version()..saved)`, original.ID)
 	check(t, err)
 	imgs := s.Records[len(s.Records)-1].Images
 	require(t, imgs[0].Dropped && imgs[1].Dropped && !imgs[2].Dropped && imgs[2].ID != "" && imgs[0].Data == "a", "drop images kept the wrong image")
+	for _, p := range []string{"chat", "responses", "messages"} {
+		body := encoded(payload(p, s.Info, "", s.Records, luaDescription(DefaultOutputSize)))
+		require(t, strings.Count(body, "[image, 1 B; drop_images") == 1 && strings.Count(body, "[image dropped") == 2 && strings.Contains(body, `to drop this output, `), "missing size labels for "+p)
+	}
+	require(t, humanSize(42<<10) == "42 KB" && humanSize(3<<19) == "1.5 MB", "size label format")
 	change, err = r.DropImages(ctx, id, 0)
 	check(t, err)
 	require(t, change == ContextChange{Images: 1}, "drop all images mismatch")
