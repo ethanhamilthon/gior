@@ -93,7 +93,7 @@ func (m *ui) event(e g.Event) string {
 			m.live.WriteString(e.Text)
 		}
 		m.countDelta(stream, e.Text)
-		return m.reply(e.Text, false)
+		return m.reasoningRow(e.Text) + m.reply(e.Text, false)
 	case "input.accepted":
 		m.repaintInput = true
 		if e.Text == "" && m.tracker.takeImage() != "" {
@@ -384,6 +384,7 @@ type stepState struct {
 	output                         int // Tool output bytes.
 	failed                         bool
 	err                            string // First 50 characters of the first Lua error.
+	rest                           bool   // The step's reasoning row is already printed above its text.
 }
 
 // chunkPrefix matches Lua location prefixes such as `[string "gior"]:34: ` and `agent:1: `.
@@ -431,9 +432,29 @@ func (m *ui) finishStep(interrupted bool) string {
 	if interrupted {
 		m.step.failed = true
 	}
-	s := m.stepRow(m.palette(), false)
+	s := m.step
+	if s.rest && !s.failed && s.err == "" && s.output == 0 && s.thinkFirst.IsZero() && len(m.tracker.snapshot().step.parts(m.palette())) == 0 {
+		// Nothing happened after the text, so the row printed above it is enough.
+		m.step = stepState{}
+		return ""
+	}
+	row := m.stepRow(m.palette(), false)
 	m.step = stepState{}
-	return m.row(s)
+	return m.row(row)
+}
+
+// reasoningRow prints the step row before the step's first text, so reasoning
+// appears above the reply it led to. The rest of the step gets its own row.
+func (m *ui) reasoningRow(text string) string {
+	s := m.step
+	if text == "" || s.started.IsZero() || s.thinkFirst.IsZero() || s.failed || s.output > 0 ||
+		len(m.tracker.snapshot().step.parts(m.palette())) > 0 {
+		return ""
+	}
+	row := m.stepRow(m.palette(), false)
+	m.step = stepState{started: time.Now(), rest: true}
+	m.tracker.info(m.ctx, []any{"step"})
+	return m.row(row)
 }
 
 // stepRow renders "<status> · Ns reasoning · files · tools · notes" with time and size on the right.
