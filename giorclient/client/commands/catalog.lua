@@ -9,7 +9,7 @@ local function load_models(provider,refresh)
       local errors
       list,errors=g.models(p.name)
       if errors[p.name] then
-        client.render(p.name..': '..errors[p.name])
+        client.notify(p.name..': '..errors[p.name])
         list=g.data.get(key) or list
       elseif #list>0 then g.data.update(key,list)
       else g.data.update(key,nil) end

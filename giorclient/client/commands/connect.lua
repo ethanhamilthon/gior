@@ -5,7 +5,7 @@ local function configure(p)
   if not name or name=='' then return end
   if not p then
     for _,v in ipairs(g.provider.list()) do
-      if v.name==name then return client.render('Provider already exists') end
+      if v.name==name then return client.notify('Provider already exists') end
     end
   end
   local i=client.pick('Protocol',protocols)
@@ -18,7 +18,7 @@ local function configure(p)
   if key=='' then key=nil end
   local save=p and g.provider.update or g.provider.create
   save{name=name,url=url,protocol=protocols[i],key=key}
-  client.render('Saved **'..name..'**')
+  client.notify('Saved '..name)
   require('commands.model')(name)
 end
 g.command(function()
@@ -35,6 +35,6 @@ g.command(function()
   elseif action==2 then configure(p)
   elseif action==3 and client.pick('Delete '..p.name..'?',{'No','Yes'})==2 then
     g.provider.delete(p.name)
-    client.render('Deleted **'..p.name..'**')
+    client.notify('Deleted '..p.name)
   end
 end,{ns='__builtin',name='connect',desc='Manage providers'})

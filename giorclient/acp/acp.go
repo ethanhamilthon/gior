@@ -48,6 +48,12 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		}
 		return nil, send(notification(cc.Session.ID, chunk("agent_message_chunk", str(a[0]))))
 	}
+	o.Module["notify"] = func(cc g.CallContext, a []any) (any, error) {
+		if len(a) == 0 {
+			return nil, nil
+		}
+		return o.Module["render"](cc, []any{"-- " + str(a[0])})
+	}
 	wire := client.NewWire(ctx, in, send, &o)
 	var c *client.Client
 	var e error

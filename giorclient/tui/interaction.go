@@ -65,7 +65,7 @@ func (m *ui) module() g.Module {
 		m.saved.Store(&t)
 		return nil, nil
 	}
-	for _, op := range []string{"accent", "pick", "ask", "render", "append_input"} {
+	for _, op := range []string{"accent", "pick", "ask", "render", "notify", "append_input"} {
 		mod[op] = func(c g.CallContext, args []any) (any, error) {
 			if len(args) == 0 {
 				return nil, fmt.Errorf("%s expects text", op)
@@ -104,6 +104,9 @@ func (m *ui) module() g.Module {
 func (m *ui) receive(q *interaction) string {
 	s := q.args[0].(string)
 	switch q.op {
+	case "notify":
+		q.reply <- nil
+		return m.message(m.palette().system(flat(s)))
 	case "render":
 		q.reply <- nil
 		return m.message(m.palette().renderMarkdown(s, m.width))
