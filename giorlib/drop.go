@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"syscall"
 )
 
 // Keep row keys for updates; history sequences are shared across sessions.
@@ -133,75 +132,4 @@ func (t *Turn) changeContext(name string, args []any) error {
 		t.changes = append(t.changes, Event{Kind: name, Change: &change, SessionID: t.id, TurnID: t.turn})
 	}
 	return nil
-}
-
-// Drop hides tool outputs of an idle session from future requests. Data stays recoverable.
-func (r *Runtime) Drop(ctx context.Context, sessionID string, ids ...string) (ContextChange, error) {
-	args := make([]any, len(ids))
-	for n, id := range ids {
-		args[n] = id
-	}
-	return r.changeSession(ctx, sessionID, "drop", args)
-}
-
-// DropImages hides all but the latest keep images of an idle session.
-func (r *Runtime) DropImages(ctx context.Context, sessionID string, keep int) (ContextChange, error) {
-	if keep < 0 {
-		return ContextChange{}, fmt.Errorf("keep must be non-negative")
-	}
-	return r.changeSession(ctx, sessionID, "drop_images", []any{object{"keep": int64(keep)}})
-}
-
-// Hold the runtime lock like Turn so no turn can start between the checks and the write.
-func (r *Runtime) changeSession(ctx context.Context, id, op string, args []any) (ContextChange, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return ContextChange{}, ErrClosed
-	}
-	if r.active[id] != nil {
-		return ContextChange{}, ErrBusy
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ContextChange{}, err
-	}
-	defer tx.Rollback()
-	if _, draft := r.drafts[id]; !draft {
-		if _, err = lookup(tx, id); err != nil {
-			return ContextChange{}, fmt.Errorf("session %q: %w", id, err)
-		}
-	}
-	var pid int
-	err = tx.QueryRow("SELECT pid FROM locks WHERE session=?", id).Scan(&pid)
-	if err == nil {
-		if syscall.Kill(pid, 0) != syscall.ESRCH {
-			return ContextChange{}, ErrBusy
-		}
-	} else if err != sql.ErrNoRows {
-		return ContextChange{}, err
-	}
-	hist, err := turnHistory(ctx, tx, id)
-	if err != nil {
-		return ContextChange{}, err
-	}
-	t := &Turn{id: id, history: hist, ids: map[string]target{}, dirty: map[int]bool{}}
-	t.indexRecords(hist, 0)
-	if err = t.changeContext(op, args); err != nil {
-		return ContextChange{}, err
-	}
-	for n := range t.dirty {
-		rec := t.history[n]
-		if _, err = tx.Exec("UPDATE history SET data=? WHERE session=? AND seq=?", encoded(rec), id, rec.seq); err != nil {
-			return ContextChange{}, err
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		return ContextChange{}, err
-	}
-	var change ContextChange
-	for _, ev := range t.changes {
-		change = *ev.Change
-	}
-	return change, nil
 }

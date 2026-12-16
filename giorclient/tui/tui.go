@@ -187,11 +187,6 @@ func (m *ui) update(msg any) any {
 		m.pick.all = v.choices
 		m.pick.filter()
 		return nil
-	case dropped:
-		if v.err != nil {
-			return m.palette().line(v.err.Error())
-		}
-		return m.palette().line(fmt.Sprintf("Dropped %d outputs, %d images", v.change.Outputs, v.change.Images))
 	case loaded:
 		m.loading = false
 		if v.err != nil {
@@ -355,7 +350,7 @@ func (m *ui) submit(text string) (any, error) {
 	var choices []choice
 	if m.busy {
 		switch cmd {
-		case "/resume", "/new", "/quit", "/drop":
+		case "/resume", "/new", "/quit":
 			return nil, g.ErrBusy
 		}
 	}
@@ -365,8 +360,6 @@ func (m *ui) submit(text string) (any, error) {
 		return nil, nil
 	case "/reload":
 		return m.reload(nil), nil
-	case "/drop":
-		return m.drop(arg)
 	case "/quit":
 		return quit{}, nil
 	case "/resume", "/new":

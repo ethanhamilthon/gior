@@ -433,42 +433,12 @@ drop(%q); print(version()..saved)`, original.ID)
 	s = finish(t, ctx, r, turn, code, 2)
 	checkSource(s, messages)
 	require(t, reflect.DeepEqual(s.Records[index], original), "recover did not restore original tool output")
-	change, err := r.Drop(ctx, id, original.ID)
-	check(t, err)
-	require(t, change == ContextChange{Outputs: 1}, "runtime drop not counted")
-	s, err = peer.Session(ctx, id)
-	check(t, err)
-	require(t, s.Records[index].Dropped && s.Records[index].Text == original.Text, "runtime drop lost tool data")
-	change, err = r.Drop(ctx, id, original.ID)
-	check(t, err)
-	require(t, change == ContextChange{}, "repeated runtime drop counted")
-	_, err = r.Drop(ctx, id, "missing")
-	require(t, err != nil, "runtime drop accepted unknown ID")
-	_, err = r.Drop(ctx, newID(), original.ID)
-	require(t, err != nil, "runtime drop accepted unknown session")
-	_, err = r.DropImages(ctx, id, -1)
-	require(t, err != nil, "negative keep accepted")
-	shot := Record{Role: "user", Images: []Image{{MIME: "image/png", Data: "a"}, {MIME: "image/png", Data: "b"}, {MIME: "image/png", Data: "c"}}}
-	_, err = r.db.Exec("INSERT INTO history(session,data) VALUES(?,?)", id, encoded(shot))
-	check(t, err)
-	change, err = r.DropImages(ctx, id, 1)
-	check(t, err)
-	require(t, change == ContextChange{Images: 2}, "drop images keep count mismatch")
-	s, err = peer.Session(ctx, id)
-	check(t, err)
-	imgs := s.Records[len(s.Records)-1].Images
-	require(t, imgs[0].Dropped && imgs[1].Dropped && !imgs[2].Dropped && imgs[2].ID != "" && imgs[0].Data == "a", "drop images kept the wrong image")
+	shot := Record{Role: "user", Images: []Image{{MIME: "image/png", Data: "a", ID: "i1", Dropped: true}, {MIME: "image/png", Data: "b", ID: "i2"}}}
 	for _, p := range []string{"chat", "responses", "messages"} {
-		body := encoded(payload(p, s.Info, "", s.Records, luaDescription(DefaultOutputSize)))
-		require(t, strings.Count(body, "[image, 1 B; drop_images") == 1 && strings.Count(body, "[image dropped") == 2 && strings.Contains(body, `to drop this output, `), "missing size labels for "+p)
+		body := encoded(payload(p, s.Info, "", append(slices.Clone(s.Records), shot), luaDescription(DefaultOutputSize)))
+		require(t, strings.Count(body, "[image, 1 B; drop_images") == 1 && strings.Count(body, `[image dropped, use recover(\"i1\")`) == 1 && strings.Contains(body, `to drop this output, `), "missing size labels for "+p)
 	}
 	require(t, humanSize(42<<10) == "42 KB" && humanSize(3<<19) == "1.5 MB", "size label format")
-	change, err = r.DropImages(ctx, id, 0)
-	check(t, err)
-	require(t, change == ContextChange{Images: 1}, "drop all images mismatch")
-	s, err = peer.Session(ctx, id)
-	check(t, err)
-	require(t, strings.Count(encoded(payload(messages.Protocol, s.Info, "", s.Records, luaDescription(DefaultOutputSize))), "[image dropped") == 3, "missing image drop markers")
 	check(t, r.Unload())
 	opts.Input.Text = "Reply OK"
 	turn, err = r.Turn(ctx, opts)
@@ -477,8 +447,6 @@ drop(%q); print(version()..saved)`, original.ID)
 	for e := range turn.Event() {
 		switch e.Kind {
 		case "step.started":
-			_, busy := r.Drop(ctx, id, original.ID)
-			require(t, errors.Is(busy, ErrBusy), "runtime drop ignored active turn")
 			turn.Stop()
 		case "turn.finished":
 			stopped = e.Text == "stopped"
