@@ -229,6 +229,11 @@ var starFrames = [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "�
 
 // turnRow renders the turn summary: elapsed time, file changes, tools and background tasks.
 func (m *ui) turnRow(t tokens, prefix string) string {
+	return strings.Join(m.turnSummary(t, prefix, true), t.subtle+" · "+reset)
+}
+
+// turnSummary lists elapsed time, file changes, tools and optionally background tasks.
+func (m *ui) turnSummary(t tokens, prefix string, background bool) []string {
 	p := m.tracker.snapshot().turn
 	parts := []string{prefix}
 	if d := p.diff(t); d != "" {
@@ -237,15 +242,12 @@ func (m *ui) turnRow(t tokens, prefix string) string {
 	if n := p.tools(); n > 0 {
 		parts = append(parts, t.muted+plural(n, "tool")+reset)
 	}
-	if m.a != nil {
+	if background && m.a != nil {
 		if n := m.a.Selected().Running(); n > 0 {
 			parts = append(parts, t.muted+plural(n, "background task")+reset)
 		}
 	}
-	return strings.Join(parts, t.subtle+" · "+reset)
-}
-func (t tokens) activity(elapsed time.Duration) string {
-	return t.timer(starFrames[elapsed/frameInterval%time.Duration(len(starFrames))], elapsed)
+	return parts
 }
 func formatElapsed(d time.Duration) string {
 	s := int64(d / time.Second)
@@ -257,7 +259,25 @@ func formatElapsed(d time.Duration) string {
 func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
 }
-func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
+
+// footerStatus is the footer's middle: turn summary while busy, otherwise
+// background tasks, plus steering; empty when there is nothing to show.
+func (m *ui) footerStatus(t tokens) string {
+	var parts []string
+	if m.busy && !m.started.IsZero() {
+		parts = append(parts, m.turnSummary(t, t.muted+formatElapsed(time.Since(m.started))+reset, false)...)
+	} else if m.a != nil {
+		if n := m.a.Selected().Running(); n > 0 {
+			parts = append(parts, t.muted+plural(n, "background task")+reset)
+		}
+	}
+	if m.steering != nil {
+		parts = append(parts, t.accent+"steering..."+reset)
+	}
+	return strings.Join(parts, t.subtle+" · "+reset)
+}
+
+func (t tokens) footer(info g.Info, meta client.ModelInfo, center string, w int) string {
 	dim := func(s string) string { return t.subtle + s + t.muted }
 	model := flat(info.Model)
 	if model != "" {
@@ -296,7 +316,15 @@ func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
 		stats = ""
 	}
 	model = ansi.Truncate(model, max(0, w-ansi.StringWidth(stats)-1), "…")
-	return t.muted + model + spaces(w-ansi.StringWidth(model)-ansi.StringWidth(stats)) + stats + reset
+	mw, sw := ansi.StringWidth(model), ansi.StringWidth(stats)
+	// Center the status in the line, shifting it right of the model when needed.
+	if room := w - mw - sw - 4; center != "" && room >= 8 {
+		center = ansi.Truncate(center, room, "…") + reset
+		cw := ansi.StringWidth(center)
+		x := min(max((w-cw)/2, mw+2), w-sw-2-cw)
+		return t.muted + model + spaces(x-mw) + center + t.muted + spaces(w-x-cw-sw) + stats + reset
+	}
+	return t.muted + model + spaces(w-mw-sw) + stats + reset
 }
 func up(n int) string {
 	if n <= 0 {
@@ -435,6 +463,8 @@ func (m *ui) stepRow(t tokens, live bool) string {
 	if s.err != "" {
 		parts = append(parts, t.negative+s.err+reset)
 	}
+	parts = append(parts, m.tracker.snapshot().step.parts(t)...)
+	// Reasoning time is the least important detail, so it goes last and is truncated first.
 	if !s.thinkFirst.IsZero() {
 		end := s.thinkLast
 		if live && m.phase == reasoning {
@@ -443,13 +473,9 @@ func (m *ui) stepRow(t tokens, live bool) string {
 		secs := max(1, int((end.Sub(s.thinkFirst)+time.Second/2)/time.Second))
 		parts = append(parts, fmt.Sprintf("%s%ds reasoning%s", t.muted, secs, reset))
 	}
-	parts = append(parts, m.tracker.snapshot().step.parts(t)...)
 	left := status
 	if len(parts) > 0 {
 		left += " " + strings.Join(parts, t.subtle+" · "+reset)
-	}
-	if live && m.steering != nil {
-		left += t.subtle + " · " + reset + t.accent + "steering..." + reset
 	}
 	return alignRight(left, t.muted+right+reset, max(0, m.width-1))
 }
@@ -607,7 +633,7 @@ func (m *ui) layout() ([]string, int) {
 		if m.stepUsage != nil {
 			info.Usage = *m.stepUsage
 		}
-		lines = append(lines, t.footer(info, meta, w))
+		lines = append(lines, t.footer(info, meta, m.footerStatus(t), w))
 	}
 	return lines, max(1, min(col+2, m.width))
 }
