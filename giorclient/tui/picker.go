@@ -9,12 +9,11 @@ import (
 
 type choice struct{ label, value string }
 type picker struct {
-	title, command, query         string
-	all, matches                  []choice
-	index                         int
-	firstRow, firstIndex, visible int
-	dir                           string
-	dirs                          map[choice]bool
+	title, command, query string
+	all, matches          []choice
+	index                 int
+	dir                   string
+	dirs                  map[choice]bool
 }
 
 func (m *ui) choose(title, command string, all []choice) any {

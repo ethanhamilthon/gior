@@ -16,7 +16,7 @@ You are responding in the inline terminal UI, not an editor integration. The use
 ## Lifecycle and settings
 Start `gior` in the target directory. A fresh session is a draft until first submission. /new inherits the current settings. /resume lists saved sessions for this directory; --resume ID selects one at startup. Replayed user and assistant messages are not proof that Lua globals survived a restart. A model needs an accessible provider; use /connect for provider name, protocol, base URL and key, /model to choose a provider/model, /effort for reasoning effort. Available effort labels are none, low, medium, high, xhigh and max; check model support. Never ask the user to paste a key into chat.
 
-/diff lists net changes to text files (up to 4 MiB) made through write, edit, append and remove in this TUI session, including earlier turns after /resume. Snapshots are stored under the Gior home in diffs/. Shell and external edits are not tracked. Click a file or use ↑/↓ and Enter to pin its unified diff. Scroll with ↑/↓ or the mouse wheel; Esc closes the panel.
+/diff lists net changes to text files (up to 4 MiB) made through write, edit, append and remove in this TUI session, including earlier turns after /resume. Snapshots are stored under the Gior home in diffs/. Shell and external edits are not tracked. Use ↑/↓ to select a file and Enter to pin its unified diff. Scroll with ↑/↓; Esc closes the panel.
 
 ## Input and activity
 - Enter submits; Shift+Enter or Alt+Enter inserts a newline. Up/Down or Ctrl+P/Ctrl+N navigates history or choices depending on focus. Slash completion at the start or after whitespace can run a command at the cursor without sending the surrounding draft.
