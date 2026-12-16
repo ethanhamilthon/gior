@@ -15,9 +15,9 @@ import (
 )
 
 type key struct {
-	name, text string
-	reportRow  int
-	Paste      bool
+	name, text          string
+	reportRow, mouseRow int
+	Paste               bool
 }
 
 var controls = map[rune]string{1: "home", 3: "ctrl+c", 4: "ctrl+d", 5: "end", 8: "backspace", 9: "tab", 10: "alt+enter", 11: "ctrl+k", 13: "enter", 14: "ctrl+n", 16: "ctrl+p", 21: "ctrl+u", 22: "ctrl+v", 23: "ctrl+w", 127: "backspace"}
@@ -67,6 +67,18 @@ func nextKey(r *bufio.Reader) (key, error) {
 		if n, err := fmt.Sscanf(seq, "%d;%dR", &row, &col); n == 2 && err == nil && row > 0 {
 			return key{reportRow: row}, nil
 		}
+	}
+	if strings.HasPrefix(seq, "<") {
+		var button, x, y int
+		if _, err := fmt.Sscanf(seq, "<%d;%d;%dM", &button, &x, &y); err == nil && y > 0 {
+			switch button {
+			case 0:
+				return key{name: "click", mouseRow: y}, nil
+			case 64, 65:
+				return key{name: []string{"up", "down"}[button-64], mouseRow: y}, nil
+			}
+		}
+		return key{name: "mouse"}, nil
 	}
 	if seq == "27u" {
 		return key{name: "esc"}, nil
@@ -119,7 +131,9 @@ func (m *ui) run() error {
 	}
 	defer term.Restore(fd, state)
 	fmt.Fprint(out, "\x1b[>1u\x1b[?2004h\x1b[6 q")
-	defer func() { fmt.Fprint(out, m.clearPrompt(), "\x1b[<u\x1b[0 q\x1b[?2004l") }()
+	const mouseOff = "\x1b[?1000l\x1b[?1006l"
+	mouse := false
+	defer func() { fmt.Fprint(out, mouseOff, m.clearPrompt(), "\x1b[<u\x1b[0 q\x1b[?2004l") }()
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
@@ -195,6 +209,14 @@ func (m *ui) run() error {
 			ticks = nil
 		}
 		frame := screen.draw(m, text)
+		if enabled := m.pick != nil || m.pin.scrollable(); enabled != mouse {
+			mouse = enabled
+			if mouse {
+				frame += "\x1b[?1006h\x1b[?1000h"
+			} else {
+				frame += mouseOff
+			}
+		}
 		text = ""
 		if frame != "" {
 			if _, err := io.WriteString(out, frame); err != nil {
@@ -236,6 +258,19 @@ func (m *ui) run() error {
 		case msg := <-messages:
 			if err, ok := msg.(error); ok {
 				return err
+			}
+			if k, ok := msg.(key); ok {
+				if k.name == "mouse" {
+					continue
+				}
+				if k.name == "click" {
+					p := m.pick
+					if p == nil || k.mouseRow < p.firstRow || k.mouseRow >= p.firstRow+p.visible {
+						continue
+					}
+					p.index = p.firstIndex + k.mouseRow - p.firstRow
+					msg = key{name: "enter"}
+				}
 			}
 			switch v := m.update(msg).(type) {
 			case quit:

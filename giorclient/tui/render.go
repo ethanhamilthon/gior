@@ -367,6 +367,9 @@ func (m *ui) layout() ([]string, int) {
 	// row before spending remaining space on gaps and input padding.
 	bar := min(1, h-1)
 	room := h - bar - 1
+	if p != nil {
+		p.visible = 0
+	}
 	options := p != nil && room > 0
 	if options {
 		room--
@@ -379,6 +382,9 @@ func (m *ui) layout() ([]string, int) {
 		}
 	}
 	var pinned []string
+	if m.pin != nil {
+		m.pin.count = 0
+	}
 	if m.pin != nil && p == nil && m.active == nil {
 		pinned = m.pin.view(t, w, room)
 		room -= len(pinned)
@@ -414,6 +420,7 @@ func (m *ui) layout() ([]string, int) {
 	if options {
 		count := min(6, max(1, len(p.matches)), 1+room)
 		start := max(0, min(p.index-count/2, len(p.matches)-count))
+		p.firstRow, p.firstIndex, p.visible = len(menu), start, min(count, len(p.matches))
 		for j := start; j < start+count; j++ {
 			label := "no matches"
 			marker := "  "
@@ -437,6 +444,9 @@ func (m *ui) layout() ([]string, int) {
 	last := min(len(rows), first+limit)
 	m.cursorRow = len(lines) + pad + i - first
 	lines = append(lines, t.field(rows[first:last], w, pad)...)
+	if options {
+		p.firstRow += len(lines)
+	}
 	lines = append(lines, menu...)
 	lines = append(lines, pinned...)
 	if bar > 0 {
@@ -496,6 +506,9 @@ func (d *display) draw(m *ui, text string) string {
 	d.bottom = bottom
 	// Until the first output, the prompt occupies the transcript's trailing blank row.
 	top := bottom + gap
+	if m.pick != nil {
+		m.pick.firstRow += top
+	}
 	row := top + m.cursorRow
 	prevBottom := old
 	if firstOutput {

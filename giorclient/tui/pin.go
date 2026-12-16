@@ -36,8 +36,12 @@ func (p *panel) view(t tokens, width, room int) []string {
 	return p.rows[p.top : p.top+p.count]
 }
 
+func (p *panel) scrollable() bool {
+	return p != nil && p.count > 0 && p.count < len(p.rows)
+}
+
 func (p *panel) scroll(key string) bool {
-	if p.count == 0 || p.count == len(p.rows) {
+	if !p.scrollable() {
 		return false
 	}
 	switch key {
