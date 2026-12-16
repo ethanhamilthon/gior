@@ -24,7 +24,6 @@ type rpcError struct {
 type rpcServer struct {
 	seq    int
 	runs   sync.Map
-	turns  map[string]*g.Turn
 	ctx    context.Context
 	opts   client.Options
 	a      *client.Client
@@ -36,8 +35,8 @@ type rpcServer struct {
 func (s *rpcServer) send(v any) error { s.mu.Lock(); defer s.mu.Unlock(); return s.enc.Encode(v) }
 func (s *rpcServer) close() {
 	if s.a != nil {
-		s.a.Close()
 		s.events.Wait()
+		s.a.Close()
 		s.a = nil
 	}
 }
@@ -52,17 +51,16 @@ func validID(id json.RawMessage) bool {
 }
 
 func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) error {
-	s := rpcServer{turns: map[string]*g.Turn{}, ctx: ctx, opts: o, enc: json.NewEncoder(out)}
-	o.Mode = "rpc"
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	s := rpcServer{ctx: ctx, opts: o, enc: json.NewEncoder(out)}
+	o.Mode = "rpc"
+	defer func() { cancel(); s.close() }()
 	wire := client.NewWire(ctx, in, func(msg map[string]any) error { return s.send(msg) }, &o)
 	a, e := client.Open(ctx, o)
 	if e != nil {
 		return e
 	}
 	s.a = a
-	defer s.close()
 	for line := range wire.Lines {
 		var r request
 		var result any
@@ -184,8 +182,6 @@ func (s *rpcServer) call(r request) (any, error) {
 		s.a.Refresh(ctx)
 		return s.a.Info(), nil
 	case "prompt", "turn":
-		var t *g.Turn
-		var e error
 		in := g.Input{Text: p.Text, Images: p.Images}
 		if r.Method == "turn" {
 			if p.ID == "" {
@@ -196,49 +192,35 @@ func (s *rpcServer) call(r request) (any, error) {
 			} else if _, err := s.a.Get(ctx, p.ID); err != nil {
 				return nil, err
 			}
-			t, e = s.a.Turn(ctx, g.TurnOptions{SessionID: p.ID, Input: in})
 		} else {
-			t, e = s.a.Prompt(ctx, in)
+			p.ID = s.a.Info().ID
 		}
+		session := s.a.Tasks(p.ID)
+		t, e := session.Start(ctx, in)
 		if e != nil {
 			return nil, e
 		}
-		id := t.SessionID()
-		s.mu.Lock()
-		s.turns[id] = t
-		s.mu.Unlock()
 		s.events.Add(1)
 		go func() {
 			defer s.events.Done()
-			defer func() {
-				s.mu.Lock()
-				if s.turns[id] == t {
-					delete(s.turns, id)
-				}
-				s.mu.Unlock()
-			}()
-			for ev := range t.Event() {
-				if s.send(map[string]any{"jsonrpc": "2.0", "method": "event", "params": ev}) != nil {
-					t.Stop()
-				}
+			send := func(ev g.Event) error {
+				return s.send(map[string]any{"jsonrpc": "2.0", "method": "event", "params": ev})
+			}
+			if err := session.Follow(ctx, t, send); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+				send(g.Event{Kind: "error", SessionID: t.SessionID(), Text: err.Error()})
 			}
 		}()
-		return map[string]any{"ID": id}, nil
+		return map[string]any{"ID": t.SessionID()}, nil
 	case "stop", "steer":
 		if p.ID == "" {
 			p.ID = s.a.Info().ID
 		}
-		s.mu.Lock()
-		t := s.turns[p.ID]
-		s.mu.Unlock()
-		if t == nil {
-			return nil, g.ErrClosed
-		}
+		session := s.a.Tasks(p.ID)
 		if r.Method == "stop" {
-			t.Stop()
+			session.Stop()
 			return nil, nil
 		}
-		_, err := t.Steer(g.Input{Text: p.Text, Images: p.Images})
+		_, err := session.Steer(g.Input{Text: p.Text, Images: p.Images})
 		return nil, err
 	case "close":
 		s.a.Stop()

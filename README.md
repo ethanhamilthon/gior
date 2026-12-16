@@ -25,6 +25,8 @@ Gior isn't your typical harness with a long list of tools and a 20K-token system
 
 Instead of a bunch of separate tools, the agent gets just one: a Lua REPL. The agent writes Lua code, the REPL runs it, and everything the agent passes to `print()` goes back to the model. Global variables persist across calls within the same session while the runtime is alive. That means one short script can take the place of ten separate tool calls.
 
+Agents can run work in the background with `id = spawn("sh", "go test ./...")`. `tasks()` lists session tasks, `wait(id)` returns the result and `cancel(id)` stops one. A completion notifies the agent or starts a follow-up turn, which can incur model charges. `/stop` cancels the current turn and its session's tasks. Results live only in the running client.
+
 Why Lua instead of Python, JavaScript, or something else?
 
 1. Lua is tiny and cheap to run.

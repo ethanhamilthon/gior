@@ -23,7 +23,11 @@ local topics={
     json_encode='json_encode(value) -> JSON text. {} is an object; json_decode("[]") makes an empty array.',
     json_decode='json_decode(text) -> Lua value. JSON null is json_decode("null"), not nil.',
     grep='grep(pattern,{path=".",glob="*",limit=200,ignore_case=false,context=0,before=n,after=n,files_only=false}) -> path:line:text or unique path array. Go regexp. path/glob accept lists; slash patterns relative to each root. before/after override context. Limit counts matches or files.',
-    sh='sh(command, {cwd=".",timeout=120}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds; returns partial output with timeout=true and code=124. No stdin.',
+    sh='sh(command, {cwd=".",timeout=120,stdin=""}) -> {out,err,code}. Each stream capped at 4 MiB (truncated=true). Timeout in seconds; returns partial output with timeout=true and code=124.',
+    spawn='spawn(op, ...) -> numeric task ID. Run an enabled sh, read, ls, glob or grep in the background with its usual arguments. Up to 32 concurrent tasks. Print the ID. Completion or failure notifies you automatically, starting another turn if needed. If only background work remains, report what is pending and end this turn. Do not poll. Tasks are local to this session and process.',
+    tasks='tasks() -> list of {id,op,status} (running, done, failed, cancelled).',
+    wait='wait(id) -> original result, reusable. Suppresses pending notification. For sh check code and err even on failure.',
+    cancel='cancel(id) -> whether cancellation was requested. Cancelled tasks do not notify.',
     view='view(path) attaches a local image to the tool response (max 2 MiB, 2800 px per side).',
 }
 local descriptions={}
@@ -35,7 +39,7 @@ for name,desc in pairs(topics) do
 end
 table.sort(descriptions)
 if not client.excluded('sh') then
-  descriptions[#descriptions+1]=[[Use sh only to run commands such as builds and tests. Never use sh for file operations, including via cat, grep, sed, rm, redirection, or scripts.
+  descriptions[#descriptions+1]=[[Use sh (including via spawn) only to run commands such as builds and tests. Never use sh for file operations, including via cat, grep, sed, rm, redirection, or scripts.
 Use the registered Lua helpers: read, grep, ls, and glob to read, list, or search files; edit, append, and write to create or modify files. Delete files or directories only with remove. If a required helper is unavailable, do not fall back to sh.]]
 end
 g.instruction('tools',table.concat(descriptions,'\n'))

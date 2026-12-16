@@ -101,6 +101,10 @@ func (m *ui) event(e g.Event) string {
 	case "warning", "activity", "notice":
 		return m.message(t.system(flat(e.Text)))
 	case "turn.finished":
+		if m.turn != nil {
+			m.a.Selected().Finished(m.turn)
+			m.turn = nil
+		}
 		m.stepUsage = nil
 		m.busy = false
 		m.steering, m.steerText = nil, ""
@@ -120,7 +124,7 @@ func (m *ui) event(e g.Event) string {
 			}
 			m.reportedError = false
 		} else if !started.IsZero() {
-			out += m.message(m.tracker.snapshot().status(t, t.timer("✓", time.Since(started)), max(0, m.width-1)))
+			out += m.message(m.tracker.snapshot().status(t, m.taskPrefix(t, t.timer("✓", time.Since(started)), false), max(0, m.width-1)))
 		}
 
 		return out
@@ -190,6 +194,21 @@ func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
 const frameInterval = 100 * time.Millisecond
 
+func (m *ui) taskPrefix(t tokens, prefix string, live bool) string {
+	if m.a != nil {
+		switch n := m.a.Selected().Running(); n {
+		case 0:
+		case 1:
+			return prefix + t.muted + " · 1 task" + reset
+		default:
+			return fmt.Sprintf("%s%s · %d tasks%s", prefix, t.muted, n, reset)
+		}
+	}
+	if live {
+		return prefix + t.subtle + " · " + reset + m.phaseStatus()
+	}
+	return prefix
+}
 func (t tokens) activity(elapsed time.Duration) string {
 	frames := [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
 	return t.timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
@@ -347,7 +366,7 @@ func (m *ui) layout() ([]string, int) {
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
 		p := m.tracker.snapshot()
-		prefix := t.activity(time.Since(m.started)) + t.subtle + " · " + reset + m.phaseStatus()
+		prefix := m.taskPrefix(t, t.activity(time.Since(m.started)), true)
 		suffix := ""
 		if m.steering != nil {
 			suffix = t.subtle + " · " + reset + t.accent + "steering..." + reset

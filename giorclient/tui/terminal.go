@@ -202,8 +202,21 @@ func (m *ui) run() error {
 			}
 		}
 
+		var wake <-chan struct{}
+		if m.a != nil && !m.loading {
+			wake = m.a.Selected().Wake()
+		}
 	wait:
 		select {
+		case <-wake:
+			t, err := m.a.Selected().Resume(m.ctx, wake)
+			if err != nil {
+				text = m.message(m.palette().system(err.Error()))
+			} else if t != nil {
+				m.tracker.info(m.ctx, []any{"reset"})
+				m.turn, m.events = t, t.Event()
+				m.busy, m.awaitingFirst = true, true
+			}
 		case <-m.ctx.Done():
 			return nil
 		case result := <-startup:

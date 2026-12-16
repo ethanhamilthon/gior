@@ -17,7 +17,7 @@ type note struct {
 }
 
 // Built-in notes keep fixed slots so the status line does not reorder.
-var builtinNotes = []string{"skill", "read", "view", "search", "bash"}
+var builtinNotes = []string{"skill", "read", "view", "search", "bash", "spawn"}
 
 type progress struct {
 	notes              []note // Built-ins first, then plugin names by first use.

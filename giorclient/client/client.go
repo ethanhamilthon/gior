@@ -33,7 +33,8 @@ type Client struct {
 	names      []string
 	mu         sync.Mutex
 	info       g.Info
-	turn       *g.Turn
+	jobs       map[string]*TaskSession
+	closed     bool
 	trust      any
 	defaults   g.Info
 	skills     map[string]skill
@@ -105,8 +106,9 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
-	c := &Client{Options: o}
+	c := &Client{Options: o, jobs: make(map[string]*TaskSession)}
 	mod := common(o)
+	c.taskModule(mod)
 	if o.Mode == "tui" {
 		mod["session_changes"] = sessionChanges(o.Home)
 	}
@@ -322,28 +324,20 @@ func (c *Client) Select(ctx context.Context, o Options) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.info = i
-	c.turn = nil
 	return nil
 }
-func (c *Client) Info() g.Info { c.mu.Lock(); defer c.mu.Unlock(); return c.info }
+func (c *Client) Info() g.Info           { c.mu.Lock(); defer c.mu.Unlock(); return c.info }
+func (c *Client) Selected() *TaskSession { return c.Tasks(c.Info().ID) }
 func (c *Client) Prompt(ctx context.Context, in g.Input) (*g.Turn, error) {
-	i := c.Info()
-	o := g.TurnOptions{SessionID: i.ID, Input: in}
-	t, e := c.Turn(ctx, o)
-	if e == nil {
-		c.mu.Lock()
-		c.turn = t
-		c.info.ID = t.SessionID()
-		c.mu.Unlock()
-	}
-	return t, e
+	return c.Selected().Start(ctx, in)
 }
-func (c *Client) Current() *g.Turn { c.mu.Lock(); defer c.mu.Unlock(); return c.turn }
-func (c *Client) Stop() {
-	if t := c.Current(); t != nil {
-		t.Stop()
-	}
+func (c *Client) Current() *g.Turn {
+	s := c.Selected()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turn
 }
+func (c *Client) Stop() { c.Selected().Stop() }
 func (c *Client) Refresh(ctx context.Context) {
 	id := c.Info().ID
 	if id == "" {

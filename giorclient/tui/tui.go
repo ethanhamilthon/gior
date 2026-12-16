@@ -36,6 +36,7 @@ type ui struct {
 	ctx                              context.Context
 	home                             string
 	a                                *client.Client
+	turn                             *g.Turn
 	events                           <-chan g.Event
 	input                            editor
 	wrapped                          composerCache
@@ -335,7 +336,7 @@ func (m *ui) update(msg any) any {
 }
 
 func (m *ui) stop() {
-	if m.busy {
+	if m.a != nil {
 		m.a.Stop()
 	}
 }
@@ -393,7 +394,7 @@ func (m *ui) submit(text string) (any, error) {
 		}
 		in := g.Input{Text: text}
 		if m.busy {
-			s, err := m.a.Current().Steer(in)
+			s, err := m.a.Selected().Steer(in)
 			if err != nil {
 				return nil, err
 			}
@@ -404,7 +405,7 @@ func (m *ui) submit(text string) (any, error) {
 			if e != nil {
 				return nil, e
 			}
-			m.events = t.Event()
+			m.turn, m.events = t, t.Event()
 		}
 		if !m.busy {
 			m.awaitingFirst = true

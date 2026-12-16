@@ -238,6 +238,9 @@ func (t *tools) shell(ctx context.Context, cmd string, opts map[string]any) (any
 	defer cancel()
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
 	c.Dir = t.path(cwd)
+	if input, ok := opts["stdin"].(string); ok {
+		c.Stdin = strings.NewReader(input)
+	}
 	var out, stderr shellOutput
 	c.Stdout = &out
 	c.Stderr = &stderr

@@ -97,8 +97,6 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 		return nil
 	}
 	sessions := map[string]g.Info{}
-	active := map[string]*g.Turn{}
-	var state sync.Mutex
 	for line := range wire.Lines {
 		var req request
 		if json.Unmarshal(line, &req) != nil || req.JSONRPC != "2.0" {
@@ -198,11 +196,9 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				}
 			}
 		case "session/cancel":
-			state.Lock()
-			if t := active[sid]; t != nil {
-				t.Stop()
+			if i, ok := sessions[sid]; ok {
+				c.Tasks(i.ID).Stop()
 			}
-			state.Unlock()
 			e = reply(nil, nil)
 		case "session/prompt":
 			i, ok := sessions[sid]
@@ -232,26 +228,22 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 				e = reply(object{"stopReason": "end_turn"}, cmd.Run(sid).Wait())
 				break
 			}
-			opts := g.TurnOptions{SessionID: i.ID, Input: input}
-			t, err := c.Turn(ctx, opts)
+			session := c.Tasks(i.ID)
+			t, err := session.Start(ctx, input)
 			if err != nil {
 				e = reply(nil, err)
 				break
 			}
 			i.ID = t.SessionID()
 			sessions[sid] = i
-			state.Lock()
-			active[sid] = t
-			state.Unlock()
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				reason := "end_turn"
 				var failure error
-				for ev := range t.Event() {
+				err := session.Follow(ctx, t, func(ev g.Event) error {
 					if err := stream.event(ev); err != nil {
-						failure = err
-						t.Stop()
+						return err
 					}
 					switch ev.Kind {
 					case "error":
@@ -259,22 +251,20 @@ func Serve(ctx context.Context, o client.Options, in io.Reader, out io.Writer) e
 					case "step.finished":
 						if ev.Usage != nil {
 							i.Usage = *ev.Usage
-							if err := stream.emit(usage(c, i)); err != nil {
-								failure = err
-								t.Stop()
-							}
+							return stream.emit(usage(c, i))
 						}
 					case "turn.finished":
 						if ev.Text == "stopped" {
 							reason = "cancelled"
 						}
 					}
+					return nil
+				})
+				if errors.Is(err, context.Canceled) {
+					reason = "cancelled"
+				} else if err != nil {
+					failure = err
 				}
-				state.Lock()
-				if active[sid] == t {
-					delete(active, sid)
-				}
-				state.Unlock()
 				reply(object{"stopReason": reason}, failure)
 			}()
 		default:
