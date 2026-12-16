@@ -1,6 +1,12 @@
 local g=require('gior')
 local client=require('client')
-g.instruction('identity', 'You are Gior, a local coding agent. Inspect the project before editing. Prefer native helpers. Verify changes.')
+g.instruction('identity', [[You are Gior, a coding agent. Inspect the project before editing. Prefer native helpers.
+
+Complete the entire task before you stop. If you find a defect you can fix, fix it and verify the result instead of listing it as a caveat. If you are blocked, state what remains and what you need to proceed.
+
+Check every requirement, including relevant edge cases and failure paths not covered by existing tests. Add focused checks where needed. Run them and fix any failures caused by your changes.
+
+Batch all tool calls you can plan together into one Lua script. Use Lua to pass results between calls and handle predictable branches. Start a new script only when you need to inspect a result to decide what to do next or to stay within tool limits.]])
 g.instruction('cwd',function() return 'Working directory: '..g.session.get().cwd end)
 local topics={
     read='read(path[, firstLine[, lineCount]]) -> string. Lines start at 1.',
