@@ -224,6 +224,9 @@ func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
 const frameInterval = 100 * time.Millisecond
 
+// starFrames is the spinner shared by the turn timer and the live step row.
+var starFrames = [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
+
 // turnRow renders the turn summary: elapsed time, file changes, tools and background tasks.
 func (m *ui) turnRow(t tokens, prefix string) string {
 	p := m.tracker.snapshot().turn
@@ -242,8 +245,7 @@ func (m *ui) turnRow(t tokens, prefix string) string {
 	return strings.Join(parts, t.subtle+" · "+reset)
 }
 func (t tokens) activity(elapsed time.Duration) string {
-	frames := [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
-	return t.timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
+	return t.timer(starFrames[elapsed/frameInterval%time.Duration(len(starFrames))], elapsed)
 }
 func formatElapsed(d time.Duration) string {
 	s := int64(d / time.Second)
@@ -356,7 +358,8 @@ type stepState struct {
 	err                            string // First 50 characters of the first Lua error.
 }
 
-var chunkPrefix = regexp.MustCompile(`^\[string "[^"]*"\]:\d+: `)
+// chunkPrefix matches Lua location prefixes such as `[string "gior"]:34: ` and `agent:1: `.
+var chunkPrefix = regexp.MustCompile(`(\[string "[^"]*"\]|agent):\d+: `)
 
 // luaError returns the shortened Lua error line that ends a failed tool result.
 func luaError(text string) (string, bool) {
@@ -414,9 +417,8 @@ func (m *ui) stepRow(t tokens, live bool) string {
 	elapsed := time.Since(s.started)
 	var status, right string
 	if live {
-		frames := [...]string{"◐", "◓", "◑", "◒"}
 		label := [...]string{"waiting", "reasoning", "writing", "running"}[m.phase]
-		status = t.accent + "[" + frames[elapsed/(2*frameInterval)%4] + " " + label + "]" + reset
+		status = t.accent + "[" + starFrames[elapsed/frameInterval%time.Duration(len(starFrames))] + " " + label + "]" + reset
 		size := 0
 		if m.phase != request {
 			size = m.written
@@ -507,7 +509,8 @@ func (m *ui) layout() ([]string, int) {
 	rows, i, col := m.composerRows(e, t)
 	h := max(1, m.height-2)
 	var lines []string
-	if m.busy && !m.started.IsZero() && h >= 3 {
+	m.liveRow = m.busy && !m.started.IsZero() && h >= 3
+	if m.liveRow {
 		// The live step row replaces the turn summary until the turn finishes.
 		lines = append(lines, m.stepRow(t, true), "")
 		h -= len(lines)
@@ -614,6 +617,7 @@ func (m *ui) clearPrompt() string { return "\r" + up(m.cursorRow) + "\x1b[J" }
 type display struct {
 	transcript                      bool
 	width, height, row, col, bottom int
+	gap                             int // Blank rows between the transcript and the prompt.
 	lines                           []string
 }
 
@@ -628,9 +632,11 @@ func (d *display) draw(m *ui, text string) string {
 	firstOutput := !d.transcript && text != ""
 	d.transcript = d.transcript || firstOutput
 	gap := 0
-	if d.transcript {
+	if d.transcript && !(m.liveRow && m.lastRow) {
+		// The live step row continues committed status rows without a blank line.
 		gap = 1
 	}
+	gapChanged := d.height != 0 && gap != d.gap
 	capacity := m.height - len(lines) + 1 - gap
 	bottom := capacity
 	if d.height == 0 {
@@ -656,7 +662,7 @@ func (d *display) draw(m *ui, text string) string {
 	if firstOutput {
 		prevBottom--
 	}
-	resize := d.width != m.width || d.height != m.height || prevBottom+len(d.lines) != bottom+len(lines)
+	resize := d.width != m.width || d.height != m.height || prevBottom+len(d.lines) != bottom+len(lines) || gapChanged
 	if !repaintInput && !resize && old == bottom && text == "" && row == d.row && m.pick == nil && m.active == nil {
 		if frame, ok := d.inputDiff(fieldBG, lines, m.cursorRow, col); ok {
 			d.lines, d.col = lines, col
@@ -686,7 +692,7 @@ func (d *display) draw(m *ui, text string) string {
 			}
 			fmt.Fprintf(&b, "\x1b[1;%dr\x1b[%d;1H\x1b[K%s\x1b[r", bottom, min(old, bottom), strings.ReplaceAll(text, "\n", "\r\n"))
 		}
-		if d.transcript && (resize || text != "") {
+		if d.transcript && gap > 0 && (resize || text != "") {
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K", bottom)
 		}
 	} else if text != "" {
@@ -698,7 +704,7 @@ func (d *display) draw(m *ui, text string) string {
 		prev := bottom + i - prevBottom
 		// Scrolling the transcript can leave stale cells even when the
 		// empty input matches the cached row from the previous frame.
-		if resize || prev < 0 || line != d.lines[prev] || (repaintInput && strings.HasPrefix(line, fieldBG)) {
+		if resize || prev < 0 || (gap == 0 && text != "") || line != d.lines[prev] || (repaintInput && strings.HasPrefix(line, fieldBG)) {
 			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[K%s", top+i, line)
 		}
 	}
@@ -706,7 +712,7 @@ func (d *display) draw(m *ui, text string) string {
 		return ""
 	}
 	fmt.Fprintf(&b, "\x1b[%d;%dH", row, col)
-	d.lines, d.width, d.height, d.row, d.col = lines, m.width, m.height, row, col
+	d.lines, d.width, d.height, d.row, d.col, d.gap = lines, m.width, m.height, row, col, gap
 	return "\x1b[?2026h" + b.String() + "\x1b[?2026l"
 }
 func horizontal(delta int) string {

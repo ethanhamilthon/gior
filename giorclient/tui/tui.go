@@ -46,6 +46,7 @@ type ui struct {
 	markdown                         markdownBuffer
 	hasMessage                       bool
 	lastRow                          bool
+	liveRow                          bool // The layout shows the live step row.
 	step                             stepState
 	width, height, cursorRow, cursor int
 	history                          []string
