@@ -1,6 +1,6 @@
 require('client').skill{
     name='gior',
-    desc='Read for Gior itself: repository, architecture, startup, sessions, storage and where to make changes.',
+    desc='Only for developing or debugging Gior itself, not for using Gior on other projects.',
     body=[=[
 # Gior
 Gior is a local coding agent. One executable runs a terminal UI (`gior`), a JSON-RPC server (`gior rpc`) or an Agent Client Protocol adapter (`gior acp`). Local means the process and tools run here; prompts, tool results and images can go to the selected model provider. Do not assume an offline model.
