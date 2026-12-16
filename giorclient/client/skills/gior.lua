@@ -19,6 +19,6 @@ Source: https://github.com/ethanhamilthon/gior (Go module github.com/ethanhamilt
 
 Prefer a scoped package to editing the executable. Project plugins live only under .gior/plugins in the working directory. AGENTS.md is not implicitly loaded; a package can inject it. For built-in changes see giorclient/client/init.lua (identity, cwd, tool descriptions), commands/ and skills/ (embedded at build time). UI behavior belongs in giorclient/tui, rpc or acp; the latter two share client/wire.go. The standalone Go library giorlib does not automatically install CLI packages. Its Runtime.Turn drives agent sessions; tool-free completions are separate.
 
-In a source checkout see README.md, go.mod and Makefile. Use Go, CGO, pkg-config and Lua 5.4 development files. Run `go test ./...` and `make lint` locally; `make test` uses a live provider and may cost money. `make build` builds bin/gior; restart with the rebuilt binary for embedded changes. Reload is for user packages, not recompilation.
+In a source checkout see README.md, go.mod and Makefile. Use Go and CGO with a C compiler; Lua 5.4.9 is vendored in giorlib/internal/lua/src. `make package` builds a release archive; cross-build with GOOS, GOARCH and CC (zig cc on Linux, clang -arch on macOS). Run `go test ./...` and `make lint` locally; `make test` uses a live provider and may cost money. `make build` builds bin/gior; restart with the rebuilt binary for embedded changes. Reload is for user packages, not recompilation.
 ]=],
 }

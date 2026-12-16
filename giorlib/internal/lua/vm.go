@@ -2,7 +2,8 @@
 package lua
 
 /*
-#cgo !staticlua pkg-config: lua5.4
+#cgo CFLAGS: -I${SRCDIR}/src -DLUA_USE_POSIX
+#cgo linux LDFLAGS: -lm
 #include "bridge.h"
 static const char *arrayName(void) {return "gior.array";}
 static int isArray(lua_State *L,int idx) {

@@ -68,7 +68,7 @@ If you're a developer looking to build something with Gior, you have three optio
 2. **Clients.** Ask Gior about the RPC methods or have it build a prototype client. RPC is a thin wrapper around `giorlib` that exposes much of its functionality through simple methods. Use RPC if you're working in another language. If you're writing Go, see below.
 3. **SDK.** You can use `giorlib` directly. Here's how to build a simple client in Go.
 
-This example uses the Gior 0.3.2 API. You'll need Go, a C compiler, `pkg-config`, and the Lua 5.4 development files. In an empty directory, initialize a Go module:
+This example uses the Gior 0.3.2 API. You'll need Go and a C compiler; Lua 5.4 is vendored. In an empty directory, initialize a Go module:
 
 ```bash
 go mod init example.com/demo

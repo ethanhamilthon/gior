@@ -10,7 +10,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        include:
+          - os: ubuntu-24.04
+            targets: |
+              linux amd64 zig cc -target x86_64-linux-gnu
+              linux arm64 zig cc -target aarch64-linux-gnu
+          - os: macos-15
+            targets: |
+              darwin arm64 clang -arch arm64
+              darwin amd64 clang -arch x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,20 +26,22 @@ jobs:
         with:
           go-version-file: go.mod
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y liblua5.4-dev pkg-config
-      - if: runner.os == 'macOS'
-        run: brew install lua@5.4 pkgconf
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
       - run: sh -n scripts/get.sh
       - run: make lint build loc
       - run: go test ./...
       - name: Package release
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
-          name=gior-$(cat VERSION)-$(go env GOOS)-$(go env GOARCH)
-          mkdir -p "dist/$name"
-          cp bin/gior README.md LICENSE VERSION scripts/install.sh "dist/$name/"
-          cd dist
-          COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
-          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          printf '%s\n' "$TARGETS" | while read -r os arch cc; do
+            test -n "$os" || continue
+            GOOS=$os GOARCH=$arch CC="$cc" make package
+          done
+          "dist/gior-$(cat VERSION)-$(go env GOOS)-$(go env GOARCH)/gior" --version
+          ls dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: gior-${{ matrix.os }}
@@ -45,7 +55,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: sudo apt-get update && sudo apt-get install -y liblua5.4-dev pkg-config
       - run: make test
         env:
           GIORLIB_E2E_NAME: ${{ vars.GIORLIB_E2E_NAME }}
