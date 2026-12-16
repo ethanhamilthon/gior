@@ -220,7 +220,7 @@ func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
 }
 func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
-	dim := func(s string) string { return t.subtle + s + t.muted }
+	dim := func(s string) string { return t.subtle + "\x1b[2m" + s + "\x1b[22m" + t.muted }
 	model := flat(info.Model)
 	if model != "" {
 		effort := flat(info.Effort)
@@ -231,8 +231,8 @@ func (t tokens) footer(info g.Info, meta client.ModelInfo, w int) string {
 	}
 	u := info.Usage
 	cache := cachePercent(u.Cached, u.CacheBase) + dim("/"+cachePercent(u.LastCached, u.LastCacheBase))
-	stats := dim("↑") + usageValue(u.Input) + dim(" ↓") + usageValue(u.Output) +
-		dim(" C") + cache + dim(" CTX") + usageValue(u.Context)
+	stats := dim("↑") + usageValue(u.Input) + " " + dim("↓") + usageValue(u.Output) +
+		" " + dim("C") + cache + " " + dim("CTX") + usageValue(u.Context)
 
 	base := stats
 	if meta.Context > 0 {
