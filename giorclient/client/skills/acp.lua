@@ -16,6 +16,6 @@ Text blocks concatenate without inserted separators. Image blocks supply base64 
 
 ## What is not available here
 There is no ACP endpoint here for RPC start, steer, command.run, listPlugins, reload, TUI slash commands, editor file APIs or a permission handshake. Unknown request methods return -32601. Provider/model defaults come from client configuration and session settings; use a configured profile, startup options or a trusted package. Only g.command registrations in the acp namespace are advertised. Use a single text block with /name and no arguments. Instructions, skills, hooks and g.fn still work normally. Project packages load without a trust dialog unless --no-plugins is set. Restart the process to reload changes, then load the session again. See giorclient/acp/acp.go.
-Use require('client') as in TUI. render and notify send an agent message in a session; ask and pick return nil, append_input is a no-op. No custom wire methods are used.
+Use require('client') as in TUI. render and notify send an agent message in a session; ask and pick return nil, pin and append_input are no-ops. No custom wire methods are used.
 ]=],
 }

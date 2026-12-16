@@ -378,6 +378,11 @@ func (m *ui) layout() ([]string, int) {
 			room--
 		}
 	}
+	var pinned []string
+	if m.pin != nil && p == nil && m.active == nil {
+		pinned = m.pin.view(t, w, room)
+		room -= len(pinned)
+	}
 	gaps := 0
 	if options || len(title) > 0 {
 		gaps = 2
@@ -427,12 +432,13 @@ func (m *ui) layout() ([]string, int) {
 			menu = append(menu, "")
 		}
 	}
-	limit := h - 2*pad - bar - len(menu)
+	limit := h - 2*pad - bar - len(menu) - len(pinned)
 	first := max(0, min(i-limit/2, len(rows)-limit))
 	last := min(len(rows), first+limit)
 	m.cursorRow = len(lines) + pad + i - first
 	lines = append(lines, t.field(rows[first:last], w, pad)...)
 	lines = append(lines, menu...)
+	lines = append(lines, pinned...)
 	if bar > 0 {
 		var info g.Info
 		var meta client.ModelInfo

@@ -35,7 +35,7 @@ func NewWire(ctx context.Context, in io.Reader, send func(map[string]any) error,
 	w := &Wire{Lines: make(chan []byte, 64), done: make(chan struct{}), serial: make(chan struct{}, 1), send: send}
 	if o.Mode == "rpc" {
 		o.Module = g.Module{}
-		for _, op := range []string{"ask", "pick", "render", "notify", "append_input"} {
+		for _, op := range []string{"ask", "pick", "render", "notify", "pin", "append_input"} {
 			o.Module[op] = func(c g.CallContext, args []any) (any, error) { return w.invoke(c, op, args) }
 		}
 	}
@@ -80,6 +80,9 @@ func (w *Wire) invoke(c g.CallContext, op string, args []any) (any, error) {
 	switch op {
 	case "render":
 		params["markdown"] = args[0]
+		return nil, w.send(msg)
+	case "pin":
+		params["type"], params["text"] = args[0], args[1]
 		return nil, w.send(msg)
 	case "notify":
 		params["text"] = args[0]

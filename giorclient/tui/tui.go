@@ -39,6 +39,7 @@ type ui struct {
 	events                           <-chan g.Event
 	input                            editor
 	wrapped                          composerCache
+	pin                              *panel
 	initial, last, draft             string
 	live                             strings.Builder
 	markdown                         markdownBuffer
@@ -224,6 +225,15 @@ func (m *ui) update(msg any) any {
 		if handled {
 			return nil
 		}
+		if m.pin != nil {
+			if v.name == "esc" {
+				m.pin = nil
+				return nil
+			}
+			if m.pin.scroll(v.name) {
+				return nil
+			}
+		}
 		if v.name == "esc" && m.busy {
 			m.stop()
 			return nil
@@ -368,6 +378,7 @@ func (m *ui) submit(text string) (any, error) {
 		if err := m.start(o); err != nil {
 			return nil, err
 		}
+		m.pin = nil
 		if cmd == "/new" {
 			return m.palette().notice("new session", m.a.Info().ID), nil
 		}

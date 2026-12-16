@@ -130,6 +130,18 @@ func Open(ctx context.Context, o Options) (*Client, error) {
 	for k, v := range o.Module {
 		mod[k] = v
 	}
+	mod["pin"] = func(cc g.CallContext, args []any) (any, error) {
+		if len(args) != 2 || (args[0] != "md" && args[0] != "diff") {
+			return nil, fmt.Errorf("pin expects ('md' or 'diff', text)")
+		}
+		if _, ok := args[1].(string); !ok {
+			return nil, fmt.Errorf("pin expects string text")
+		}
+		if pin := o.Module["pin"]; pin != nil {
+			return pin(cc, args)
+		}
+		return nil, nil
+	}
 	mod["set_trust"] = func(cc g.CallContext, a []any) (any, error) {
 		if cc.Package != "__builtin-tui" {
 			return nil, fmt.Errorf("reserved callback")
