@@ -24,7 +24,8 @@ import (
 type object = map[string]any
 
 // Built-in helpers counted in client activity; plugins use client.note.
-var helperNotes = map[string]string{"read": "read", "send_image": "view", "ls": "search", "glob": "search", "grep": "search", "sh": "bash"}
+var helperNotes = map[string]string{"read": "read", "send_image": "view", "ls": "ls", "glob": "glob", "grep": "grep", "sh": "bash",
+	"write": "write", "append": "write", "edit": "edit", "remove": "remove"}
 
 type tools struct {
 	cwd  string

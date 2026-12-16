@@ -41,10 +41,6 @@ func (m *ui) event(e g.Event) string {
 		m.countDelta(stream, e.Text)
 	case "tool.output.delta":
 		m.countDelta(code, e.Text)
-	case "drop", "recover":
-		if e.Change != nil {
-			m.tracker.info(m.ctx, []any{e.Kind, e.Change.Outputs + e.Change.Images})
-		}
 	case "skill.read":
 		m.tracker.info(m.ctx, []any{"note", "skill"})
 	case "note":
@@ -52,6 +48,9 @@ func (m *ui) event(e g.Event) string {
 	case "tool.started":
 		m.beginPhase(code)
 		return m.flush()
+	case "tool.finished":
+		m.step.output += len(e.Text)
+		m.step.failed = m.step.failed || luaFailed(e.Text)
 	case "stream.reset":
 		m.beginPhase(request)
 		m.markdown = markdownBuffer{}
@@ -62,9 +61,11 @@ func (m *ui) event(e g.Event) string {
 		m.beginPhase(request)
 		m.streaming = true
 		m.provisional.Reset()
+		m.step = stepState{started: time.Now()}
+		m.tracker.info(m.ctx, []any{"step"})
 	case "step.finished":
 		m.stepUsage = e.Usage
-		return m.flush()
+		return m.flush() + m.finishStep(false)
 	case "turn.started":
 		m.reportedError = false
 		m.busy = true
@@ -73,6 +74,12 @@ func (m *ui) event(e g.Event) string {
 		m.live.Reset()
 	case "reasoning.delta":
 		m.countDelta(reasoning, e.Text)
+		if e.Text != "" {
+			if m.step.thinkFirst.IsZero() {
+				m.step.thinkFirst = time.Now()
+			}
+			m.step.thinkLast = time.Now()
+		}
 	case "text.delta":
 		if m.streaming {
 			m.provisional.WriteString(e.Text)
@@ -123,14 +130,14 @@ func (m *ui) event(e g.Event) string {
 			m.last = m.live.String()
 			m.live.Reset()
 		}
-		out := m.flush()
+		out := m.flush() + m.finishStep(true)
 		if e.Text != "completed" {
 			if e.Text != "failed" || !m.reportedError {
 				out += m.message(t.system(flat(e.Text)))
 			}
 			m.reportedError = false
 		} else if !started.IsZero() {
-			out += m.message(m.tracker.snapshot().status(t, m.taskPrefix(t, t.timer("✓", time.Since(started)), false), max(0, m.width-1)))
+			out += m.row(m.turnRow(t, t.timer("✓", time.Since(started))))
 		}
 
 		return out
@@ -149,7 +156,18 @@ func (m *ui) message(s string) string {
 	if s == "" {
 		return ""
 	}
+	m.lastRow = false
 	return m.statusSeparator() + s + "\n"
+}
+
+// row prints a status row; consecutive rows stay together without blank lines.
+func (m *ui) row(s string) string {
+	sep := ""
+	if !m.lastRow {
+		sep = m.statusSeparator()
+	}
+	m.hasMessage, m.lastRow = true, true
+	return sep + s + "\n"
 }
 
 func (m *ui) reply(delta string, final bool) string {
@@ -200,27 +218,33 @@ func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
 const frameInterval = 100 * time.Millisecond
 
-func (m *ui) taskPrefix(t tokens, prefix string, live bool) string {
+// turnRow renders the turn summary: elapsed time, file changes, tools and background tasks.
+func (m *ui) turnRow(t tokens, prefix string) string {
+	p := m.tracker.snapshot().turn
+	parts := []string{prefix}
+	if d := p.diff(t); d != "" {
+		parts = append(parts, d)
+	}
+	if n := p.tools(); n > 0 {
+		parts = append(parts, t.muted+plural(n, "tool")+reset)
+	}
 	if m.a != nil {
-		switch n := m.a.Selected().Running(); n {
-		case 0:
-		case 1:
-			return prefix + t.muted + " · 1 task" + reset
-		default:
-			return fmt.Sprintf("%s%s · %d tasks%s", prefix, t.muted, n, reset)
+		if n := m.a.Selected().Running(); n > 0 {
+			parts = append(parts, t.muted+plural(n, "background task")+reset)
 		}
 	}
-	if live {
-		return prefix + t.subtle + " · " + reset + m.phaseStatus()
-	}
-	return prefix
+	return strings.Join(parts, t.subtle+" · "+reset)
 }
 func (t tokens) activity(elapsed time.Duration) string {
 	frames := [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
 	return t.timer(frames[elapsed/frameInterval%time.Duration(len(frames))], elapsed)
 }
 func formatElapsed(d time.Duration) string {
-	return strconv.FormatInt(int64(d/time.Second), 10) + " sec"
+	s := int64(d / time.Second)
+	if s < 60 {
+		return strconv.FormatInt(s, 10) + " sec"
+	}
+	return fmt.Sprintf("%d min %d sec", s/60, s%60)
 }
 func (t tokens) timer(symbol string, elapsed time.Duration) string {
 	return fmt.Sprintf("%s%s \x1b[1m%s%s", t.accent, symbol, formatElapsed(elapsed), reset)
@@ -317,15 +341,89 @@ func (m *ui) countDelta(p phase, text string) {
 	}
 	m.written += len(text)
 }
-func (m *ui) phaseStatus() string {
-	t := m.palette()
-	label := [...]string{"request", "reasoning", "stream", "code"}[m.phase]
-	metrics := formatElapsed(time.Since(m.phaseStarted))
-	if m.phase != request {
-		kb := strconv.FormatFloat(float64(m.written)/1024, 'f', 1, 64)
-		metrics += "/" + strings.TrimSuffix(kb, ".0") + " KB"
+
+// stepState describes the model step in progress.
+type stepState struct {
+	started, thinkFirst, thinkLast time.Time
+	output                         int // Tool output bytes.
+	failed                         bool
+}
+
+// luaFailed reports whether a tool result ends with the Lua error line.
+func luaFailed(text string) bool {
+	i := strings.LastIndex(text, "Lua error: ")
+	return i == 0 || i > 0 && text[i-1] == '\n'
+}
+
+func formatKB(n int) string {
+	if n < 1024 {
+		return strconv.Itoa(n) + " B"
 	}
-	return t.muted + "[" + reset + label + t.muted + " " + metrics + "]" + reset
+	return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1024, 'f', 1, 64), ".0") + " KB"
+}
+
+// finishStep commits the row for the step in progress, if any.
+func (m *ui) finishStep(interrupted bool) string {
+	if m.step.started.IsZero() {
+		return ""
+	}
+	if interrupted {
+		m.step.failed = true
+	}
+	s := m.stepRow(m.palette(), false)
+	m.step = stepState{}
+	return m.row(s)
+}
+
+// stepRow renders "<status> · Ns reasoning · files · tools · notes" with time and size on the right.
+func (m *ui) stepRow(t tokens, live bool) string {
+	s := m.step
+	elapsed := time.Since(s.started)
+	var status, right string
+	if live {
+		frames := [...]string{"◐", "◓", "◑", "◒"}
+		label := [...]string{"waiting", "reasoning", "writing", "running"}[m.phase]
+		status = t.accent + "[" + frames[elapsed/(2*frameInterval)%4] + " " + label + "]" + reset
+		right = formatElapsed(elapsed)
+		if m.phase != request && m.written > 0 {
+			right += " · " + formatKB(m.written)
+		}
+	} else {
+		status = t.accent + "✓" + reset
+		if s.failed {
+			status = t.negative + "✗" + reset
+		}
+		right = formatElapsed(elapsed)
+		if s.output > 0 {
+			right += " · " + formatKB(s.output)
+		}
+	}
+	var parts []string
+	if !s.thinkFirst.IsZero() {
+		end := s.thinkLast
+		if live && m.phase == reasoning {
+			end = time.Now()
+		}
+		secs := max(1, int((end.Sub(s.thinkFirst)+time.Second/2)/time.Second))
+		parts = append(parts, fmt.Sprintf("%s%ds reasoning%s", t.muted, secs, reset))
+	}
+	parts = append(parts, m.tracker.snapshot().step.parts(t)...)
+	left := status
+	if len(parts) > 0 {
+		left += " " + strings.Join(parts, t.subtle+" · "+reset)
+	}
+	return alignRight(left, t.muted+right+reset, max(0, m.width-1))
+}
+
+// alignRight pads left and right apart to width, truncating left first.
+func alignRight(left, right string, width int) string {
+	rw := ansi.StringWidth(right)
+	room := width - rw - 2
+	if room < 12 {
+		return ansi.Truncate(left, width, "…") + reset
+	}
+	left = ansi.Truncate(left, room, "…") + reset
+	return left + spaces(width-ansi.StringWidth(left)-rw) + right
 }
 
 type composerCache struct {
@@ -373,15 +471,14 @@ func (m *ui) layout() ([]string, int) {
 	h := max(1, m.height-2)
 	var lines []string
 	if m.busy && !m.started.IsZero() && h >= 3 {
-		p := m.tracker.snapshot()
-		prefix := m.taskPrefix(t, t.activity(time.Since(m.started)), true)
-		suffix := ""
-		if m.steering != nil {
-			suffix = t.subtle + " · " + reset + t.accent + "steering..." + reset
+		if !m.step.started.IsZero() && h >= 4 {
+			lines = append(lines, m.stepRow(t, true))
 		}
-		available := max(0, w-ansi.StringWidth(suffix))
-		status := ansi.Truncate(p.status(t, prefix, available), available, "…") + suffix
-		lines = []string{ansi.Truncate(status, w, "…") + reset, ""}
+		status := m.turnRow(t, t.activity(time.Since(m.started)))
+		if m.steering != nil {
+			status += t.subtle + " · " + reset + t.accent + "steering..." + reset
+		}
+		lines = append(lines, ansi.Truncate(status, w, "…")+reset, "")
 		h -= len(lines)
 	}
 	var heading string

@@ -45,6 +45,8 @@ type ui struct {
 	live                             strings.Builder
 	markdown                         markdownBuffer
 	hasMessage                       bool
+	lastRow                          bool
+	step                             stepState
 	width, height, cursorRow, cursor int
 	history                          []string
 	pick                             *picker
