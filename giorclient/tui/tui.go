@@ -130,8 +130,9 @@ func (m *ui) start(o client.Options) error {
 		for _, r := range s.Records {
 			switch r.Role {
 			case "user":
-				if r.Text != "" || len(r.Images) == 0 {
-					log.WriteString("\n" + m.userBlock(r.Text))
+				text := client.Visible(r.Text)
+				if text != "" || (r.Text == "" && len(r.Images) == 0) {
+					log.WriteString("\n" + m.userBlock(text))
 				}
 			case "assistant":
 				if s := m.palette().renderMarkdown(r.Text, m.width); s != "" {

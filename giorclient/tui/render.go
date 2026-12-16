@@ -87,14 +87,20 @@ func (m *ui) event(e g.Event) string {
 			// Image-only input has nothing to show as a user message.
 			return m.flush()
 		}
-		return m.flush() + m.message(m.userBlock(e.Text))
+		if text := client.Visible(e.Text); text != "" || e.Text == "" {
+			return m.flush() + m.message(m.userBlock(text))
+		}
+		return m.flush()
 	case "input.rejected":
+		if e.Text != "" && client.Visible(e.Text) == "" {
+			return m.flush()
+		}
 		if e.Text == "" {
 			if m.tracker.takeImage() != "" {
 				return m.flush() + m.message(t.system("Not sent: image"))
 			}
 		}
-		return m.flush() + m.message(t.system("Not sent: "+flat(e.Text)))
+		return m.flush() + m.message(t.system("Not sent: "+flat(client.Visible(e.Text))))
 	case "error":
 		m.reportedError = true
 		return m.flush() + m.message(t.negative+"-- error: "+flat(e.Text)+reset)

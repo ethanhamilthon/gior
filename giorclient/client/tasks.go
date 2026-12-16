@@ -159,7 +159,7 @@ func (s *TaskSession) Resume(ctx context.Context, wake <-chan struct{}) (*g.Turn
 	if len(lines) == 0 {
 		return nil, nil
 	}
-	in := g.Input{Text: strings.Join(lines, "\n")}
+	in := g.Input{Text: Hidden(strings.Join(lines, "\n"))}
 	var next *g.Turn
 	var err error
 	if s.turn != nil {
